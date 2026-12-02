@@ -728,6 +728,16 @@ async function startSession(projectPath, mode = "bypass") {
   }
 }
 
+async function openObserver(dir, id) {
+  const group = state.groups.find((g) => g.dir === dir);
+  const session = group?.sessions.find((s) => s.id === id);
+  try {
+    await invoke("open_observer", { dir, id, title: session?.title || "会话" });
+  } catch {
+    showToast("打开观测窗口失败");
+  }
+}
+
 /* ---------------- 右键菜单 & 详情弹窗 ---------------- */
 
 const ctxMenuEl = document.getElementById("ctx-menu");
@@ -941,6 +951,7 @@ function openSessionMenu(x, y, dir, id) {
   showContextMenu(x, y, [
     { icon: "terminal", label: "恢复会话", onClick: () => resumeSession(group.path, id) },
     { icon: "message", label: "会话详情", onClick: () => openSessionInfoDialog(dir, id) },
+    { icon: "activity", label: "观测面板", onClick: () => openObserver(dir, id) },
     { sep: true },
     { icon: "copy", label: "复制会话 ID", onClick: () => copyText(id) },
     { icon: "folder", label: "打开项目文件夹", onClick: () => openFolder(group.path) },

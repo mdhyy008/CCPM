@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import { resolve } from "node:path";
 
 export default defineConfig({
   clearScreen: false,
@@ -11,6 +12,12 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    target: "es2021"
+    target: "es2021",
+    rollupOptions: {
+      input: {
+        main: resolve(process.cwd(), "index.html"),
+        observer: resolve(process.cwd(), "observer.html")
+      }
+    }
   }
 });

@@ -4,12 +4,13 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 fn projects_root() -> Option<PathBuf> {
     let home = std::env::var("USERPROFILE")
@@ -450,6 +451,19 @@ fn block_image(block: &serde_json::Value) -> Option<String> {
     Some(format!("data:{media};base64,{data}"))
 }
 
+fn parse_task_notice(line: &str) -> Option<(String, String)> {
+    let s = line.find("<task-id>")? + "<task-id>".len();
+    let e = line[s..].find("</task-id>")? + s;
+    let id = line[s..e].trim();
+    let ss = line.find("<status>")? + "<status>".len();
+    let se = line[ss..].find("</status>")? + ss;
+    let status = line[ss..se].trim();
+    if id.is_empty() || status.is_empty() {
+        return None;
+    }
+    Some((id.to_string(), status.to_string()))
+}
+
 fn result_text(content: &serde_json::Value) -> String {
     if let Some(s) = content.as_str() {
         return s.to_string();
@@ -657,6 +671,877 @@ fn session_detail(dir: &str, id: &str) -> Result<Vec<DetailItem>, String> {
     Ok(items)
 }
 
+/* ---------------- Agent 观测 ---------------- */
+
+#[derive(Serialize, Clone)]
+struct ObsTool {
+    id: String,
+    name: String,
+    summary: String,
+    status: String,
+    ts: String,
+}
+
+#[derive(Serialize, Clone)]
+struct ObsTask {
+    id: String,
+    subject: String,
+    active_form: String,
+    status: String,
+}
+
+#[derive(Serialize, Clone)]
+struct ObsFeed {
+    id: String,
+    kind: String,
+    name: String,
+    text: String,
+    status: String,
+    ts: String,
+}
+
+#[derive(Serialize, Clone)]
+struct ObsShell {
+    id: String,
+    label: String,
+}
+
+#[derive(Serialize, Clone)]
+struct ObsSubagent {
+    id: String,
+    kind: String,
+    description: String,
+    status: String,
+    tools: u32,
+    messages: u32,
+}
+
+#[derive(Serialize, Clone)]
+struct ObserverSnapshot {
+    id: String,
+    dir: String,
+    title: String,
+    project_path: String,
+    model: String,
+    branch: String,
+    started_at: i64,
+    last_activity: i64,
+    message_count: u64,
+    tokens: TokenStats,
+    tools: Vec<ObsTool>,
+    feed: Vec<ObsFeed>,
+    shells: Vec<ObsShell>,
+    tool_total: u32,
+    tool_done: u32,
+    tool_error: u32,
+    tool_running: u32,
+    tasks: Vec<ObsTask>,
+    subagents: Vec<ObsSubagent>,
+    agent_running: bool,
+    shell_running: bool,
+    thinking: bool,
+    #[serde(skip)]
+    turn_open: bool,
+    turn_ms: i64,
+    turn_tokens: u64,
+    turn_in: u64,
+    turn_out: u64,
+    turn_cache_read: u64,
+    turn_cache_creation: u64,
+    compacted_at: i64,
+    updated: i64,
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let cleaned = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if cleaned.chars().count() <= max {
+        return cleaned;
+    }
+    let mut out: String = cleaned.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
+fn scalar_str(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn tool_summary(name: &str, input: &serde_json::Value) -> String {
+    let s = |k: &str| input.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    let raw = match name {
+        "Bash" => s("command").to_string(),
+        "Read" | "Write" | "Edit" | "NotebookEdit" => s("file_path").to_string(),
+        "Grep" | "Glob" => s("pattern").to_string(),
+        "Agent" => s("description").to_string(),
+        "TaskCreate" => s("subject").to_string(),
+        "TaskUpdate" => format!("{} {}", s("taskId"), s("status")),
+        "WebFetch" => s("url").to_string(),
+        "WebSearch" => s("query").to_string(),
+        "Skill" => s("skill").to_string(),
+        _ => input
+            .as_object()
+            .and_then(|o| o.values().find_map(|v| v.as_str()).map(|t| t.to_string()))
+            .unwrap_or_default(),
+    };
+    if raw.is_empty() {
+        String::new()
+    } else {
+        clip(&raw, 120)
+    }
+}
+
+fn subagent_stats(file: &Path) -> (u32, u32, u32) {
+    let Ok(data) = fs::read_to_string(file) else {
+        return (0, 0, 0);
+    };
+    let mut messages = 0u32;
+    let mut uses = 0u32;
+    let mut pending: HashMap<String, ()> = HashMap::new();
+    for line in data.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        match v.get("type").and_then(|t| t.as_str()).unwrap_or("") {
+            "user" => {
+                messages += 1;
+                if let Some(blocks) = v
+                    .get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(|c| c.as_array())
+                {
+                    for b in blocks {
+                        if b.get("type").and_then(|t| t.as_str()) == Some("tool_result") {
+                            if let Some(tid) = b.get("tool_use_id").and_then(|t| t.as_str()) {
+                                pending.remove(tid);
+                            }
+                        }
+                    }
+                }
+            }
+            "assistant" => {
+                messages += 1;
+                if let Some(blocks) = v
+                    .get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(|c| c.as_array())
+                {
+                    for b in blocks {
+                        if b.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+                            uses += 1;
+                            if let Some(tid) = b.get("id").and_then(|t| t.as_str()) {
+                                pending.insert(tid.to_string(), ());
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (messages, uses, pending.len() as u32)
+}
+
+fn scan_subagents(
+    root: &Path,
+    dir: &str,
+    id: &str,
+    agent_calls: &[(String, String, String, String)],
+) -> Vec<ObsSubagent> {
+    let mut out: Vec<ObsSubagent> = Vec::new();
+    let mut used: Vec<bool> = vec![false; agent_calls.len()];
+    let side = root.join(dir).join(id).join("subagents");
+
+    let mut metas: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = fs::read_dir(&side) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.ends_with(".meta.json"))
+                .unwrap_or(false)
+            {
+                metas.push(p);
+            }
+        }
+    }
+    metas.sort();
+
+    let now = chrono::Utc::now().timestamp_millis();
+    for meta_path in metas {
+        let Ok(text) = fs::read_to_string(&meta_path) else {
+            continue;
+        };
+        let Ok(meta) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let kind = meta
+            .get("agentType")
+            .and_then(|v| v.as_str())
+            .unwrap_or("agent")
+            .to_string();
+        let description = meta
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let tool_use_id = meta
+            .get("toolUseId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let finished = meta
+            .get("finished")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let stem = meta_path
+            .to_string_lossy()
+            .trim_end_matches(".meta.json")
+            .to_string();
+        let jsonl = PathBuf::from(format!("{stem}.jsonl"));
+        let (messages, tools, pending) = subagent_stats(&jsonl);
+
+        let mut matched = None;
+        for (i, call) in agent_calls.iter().enumerate() {
+            if used[i] {
+                continue;
+            }
+            if !tool_use_id.is_empty() && call.0 == tool_use_id {
+                matched = Some(i);
+                break;
+            }
+            if tool_use_id.is_empty() && !description.is_empty() && call.2 == description {
+                matched = Some(i);
+                break;
+            }
+        }
+        let parent_status = matched.map(|i| agent_calls[i].3.clone()).unwrap_or_default();
+        let status = if parent_status == "error" {
+            "error"
+        } else if finished {
+            "done"
+        } else if pending > 0 || parent_status == "running" {
+            "running"
+        } else if now - file_mtime_ms(&jsonl) < 120_000 {
+            "running"
+        } else {
+            "done"
+        };
+        if let Some(i) = matched {
+            used[i] = true;
+        }
+        let agent_id = if !tool_use_id.is_empty() {
+            tool_use_id
+        } else {
+            meta_path
+                .file_stem()
+                .map(|s| s.to_string_lossy().trim_end_matches(".meta").to_string())
+                .unwrap_or_default()
+        };
+        out.push(ObsSubagent {
+            id: agent_id,
+            kind,
+            description,
+            status: status.into(),
+            tools,
+            messages,
+        });
+    }
+
+    for (i, call) in agent_calls.iter().enumerate() {
+        if used[i] {
+            continue;
+        }
+        out.push(ObsSubagent {
+            id: call.0.clone(),
+            kind: call.1.clone(),
+            description: call.2.clone(),
+            status: call.3.clone(),
+            tools: 0,
+            messages: 0,
+        });
+    }
+
+    out.sort_by_key(|s| match s.status.as_str() {
+        "running" => 0,
+        "error" => 1,
+        _ => 2,
+    });
+    out
+}
+
+fn scan_observer(dir: &str, id: &str) -> Result<ObserverSnapshot, String> {
+    if !safe_component(dir) || !safe_component(id) {
+        return Err("非法的会话路径".into());
+    }
+    let root = projects_root().ok_or("未找到 Claude 会话目录")?;
+    let path = root.join(dir).join(format!("{id}.jsonl"));
+    if !path.is_file() {
+        return Err("会话文件不存在".into());
+    }
+    let data = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+
+    let mut title = String::new();
+    let mut first_prompt: Option<String> = None;
+    let mut model = String::new();
+    let mut branch = String::new();
+    let mut started_at = 0i64;
+    let mut last_activity = 0i64;
+    let mut message_count = 0u64;
+    let mut tokens = TokenStats::default();
+    let mut turn_ms = 0i64;
+    let mut turn_tokens = 0u64;
+    let mut turn_in = 0u64;
+    let mut turn_out = 0u64;
+    let mut turn_cache_read = 0u64;
+    let mut turn_cache_creation = 0u64;
+    let mut compacted_at = 0i64;
+
+    let mut tools: Vec<ObsTool> = Vec::new();
+    let mut tool_index: HashMap<String, usize> = HashMap::new();
+    let mut feed: Vec<ObsFeed> = Vec::new();
+    let mut feed_tool_index: HashMap<String, usize> = HashMap::new();
+    let mut bg_pending: HashMap<String, String> = HashMap::new();
+    let mut bg_run: HashMap<String, (String, String)> = HashMap::new();
+    let mut tool_total = 0u32;
+    let mut tool_done = 0u32;
+    let mut tool_error = 0u32;
+
+    let mut tasks: Vec<ObsTask> = Vec::new();
+    let mut task_index: HashMap<String, usize> = HashMap::new();
+    let mut pending_create: HashMap<String, (String, String)> = HashMap::new();
+    let mut agent_calls: Vec<(String, String, String, usize)> = Vec::new();
+    let mut turn_open = false;
+    let mut turn_started_ms = 0i64;
+
+    for line in data.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !bg_run.is_empty() && line.contains("<task-id>") {
+            if let Some((sid, status)) = parse_task_notice(line) {
+                if status != "running" {
+                    bg_run.remove(&sid);
+                }
+            }
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let kind = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        let ts = v
+            .get("timestamp")
+            .and_then(|t| t.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        if let Some(ms) = parse_ts_ms(&ts) {
+            last_activity = last_activity.max(ms);
+            if started_at == 0 || ms < started_at {
+                started_at = ms;
+            }
+        }
+        if v.get("isCompactSummary")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false)
+        {
+            if let Some(ms) = parse_ts_ms(&ts) {
+                compacted_at = compacted_at.max(ms);
+            }
+        }
+        if let Some(b) = v.get("gitBranch").and_then(|b| b.as_str()) {
+            if !b.is_empty() {
+                branch = b.to_string();
+            }
+        }
+
+        match kind {
+            "ai-title" => {
+                if let Some(t) = v.get("aiTitle").and_then(|t| t.as_str()) {
+                    if !t.trim().is_empty() {
+                        title = t.to_string();
+                    }
+                }
+            }
+            "system" => {
+                let sub = v.get("subtype").and_then(|s| s.as_str()).unwrap_or("");
+                if sub == "turn_duration" {
+                    if let Some(d) = v.get("durationMs").and_then(|d| d.as_i64()) {
+                        turn_ms = d;
+                    }
+                    turn_open = false;
+                }
+                if sub.contains("compact") {
+                    if let Some(ms) = parse_ts_ms(&ts) {
+                        compacted_at = compacted_at.max(ms);
+                    }
+                    // 压缩完成即本轮收尾，避免之后一直显示"思考中"
+                    turn_open = false;
+                }
+            }
+            "assistant" => {
+                message_count += 1;
+                let msg = v.get("message");
+                if let Some(m) = msg.and_then(|m| m.get("model")).and_then(|m| m.as_str()) {
+                    if !m.is_empty() {
+                        model = m.to_string();
+                    }
+                }
+                // 助手回复自然结束，关闭本轮（turn_duration 缺失时的兜底）
+                if let Some(reason) = msg.and_then(|m| m.get("stop_reason")).and_then(|r| r.as_str()) {
+                    if reason == "end_turn" || reason == "stop_sequence" || reason == "max_tokens" {
+                        turn_open = false;
+                    }
+                }
+                if let Some(usage) = msg.and_then(|m| m.get("usage")) {
+                    let num = |k: &str| usage.get(k).and_then(|t| t.as_u64()).unwrap_or(0);
+                    let inp = num("input_tokens");
+                    let out = num("output_tokens");
+                    let cr = num("cache_read_input_tokens");
+                    let cw = num("cache_creation_input_tokens");
+                    tokens.input += inp;
+                    tokens.output += out;
+                    tokens.cache_read += cr;
+                    tokens.cache_creation += cw;
+                    turn_in += inp;
+                    turn_out += out;
+                    turn_cache_read += cr;
+                    turn_cache_creation += cw;
+                    turn_tokens += inp + out + cr + cw;
+                }
+                let Some(blocks) = msg
+                    .and_then(|m| m.get("content"))
+                    .and_then(|c| c.as_array())
+                else {
+                    continue;
+                };
+                let mut said = String::new();
+                for block in blocks {
+                    if block.get("type").and_then(|t| t.as_str()) == Some("text") {
+                        if let Some(t) = block.get("text").and_then(|t| t.as_str()) {
+                            said.push_str(t);
+                            said.push(' ');
+                        }
+                    }
+                }
+                let said = clip(&said, 140);
+                if !said.is_empty() {
+                    let uid = v.get("uuid").and_then(|u| u.as_str()).unwrap_or("");
+                    feed.push(ObsFeed {
+                        id: if uid.is_empty() {
+                            format!("a:{}:{}", ts, feed.len())
+                        } else {
+                            format!("a:{}", uid)
+                        },
+                        kind: "assistant".into(),
+                        name: String::new(),
+                        text: said,
+                        status: String::new(),
+                        ts: ts.clone(),
+                    });
+                }
+                for block in blocks {
+                    if block.get("type").and_then(|t| t.as_str()) != Some("tool_use") {
+                        continue;
+                    }
+                    let tid = block
+                        .get("id")
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if tid.is_empty() {
+                        continue;
+                    }
+                    let name = block
+                        .get("name")
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("工具")
+                        .to_string();
+                    let input = block.get("input").cloned().unwrap_or(serde_json::Value::Null);
+                    let summary = tool_summary(&name, &input);
+                    // 任何工具只要 run_in_background 都算后台 shell（Bash / PowerShell 等）
+                    if input
+                        .get("run_in_background")
+                        .and_then(|b| b.as_bool())
+                        .unwrap_or(false)
+                    {
+                        bg_pending.insert(tid.clone(), summary.clone());
+                    }
+                    let idx = tools.len();
+                    tool_index.insert(tid.clone(), idx);
+                    tools.push(ObsTool {
+                        id: tid.clone(),
+                        name: name.clone(),
+                        summary: summary.clone(),
+                        status: "running".into(),
+                        ts: ts.clone(),
+                    });
+                    feed_tool_index.insert(tid.clone(), feed.len());
+                    feed.push(ObsFeed {
+                        id: format!("t:{}", tid),
+                        kind: "tool".into(),
+                        name: name.clone(),
+                        text: summary,
+                        status: "running".into(),
+                        ts: ts.clone(),
+                    });
+                    tool_total += 1;
+
+                    match name.as_str() {
+                        "Agent" => {
+                            let agent_kind = input
+                                .get("subagent_type")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("agent")
+                                .to_string();
+                            let desc = input
+                                .get("description")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            agent_calls.push((tid.clone(), agent_kind, desc, idx));
+                        }
+                        "TaskCreate" => {
+                            let subject = input
+                                .get("subject")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let active = input
+                                .get("activeForm")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            pending_create.insert(tid.clone(), (subject, active));
+                        }
+                        "TaskUpdate" => {
+                            let task_id = input
+                                .get("taskId")
+                                .map(scalar_str)
+                                .unwrap_or_default();
+                            let status = input
+                                .get("status")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            if let Some(&i) = task_index.get(&task_id) {
+                                if !status.is_empty() {
+                                    tasks[i].status = status.to_string();
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "user" => {
+                message_count += 1;
+                let prompt_text = user_prompt_text(&v);
+                // 新一轮用户提问：本轮 token 从零重新累计
+                let is_compact = v
+                    .get("isCompactSummary")
+                    .and_then(|b| b.as_bool())
+                    .unwrap_or(false);
+                if prompt_text.is_some() && !is_compact {
+                    // 只有真实用户提问才算开启一轮；/compact、工具结果等不算
+                    turn_open = true;
+                    turn_started_ms = parse_ts_ms(&ts).unwrap_or(0);
+                    turn_tokens = 0;
+                    turn_in = 0;
+                    turn_out = 0;
+                    turn_cache_read = 0;
+                    turn_cache_creation = 0;
+                }
+                if let (Some(text), false) = (&prompt_text, is_compact) {
+                    if !text.trim().is_empty() {
+                        let uid = v.get("uuid").and_then(|u| u.as_str()).unwrap_or("");
+                        feed.push(ObsFeed {
+                            id: if uid.is_empty() {
+                                format!("u:{}:{}", ts, feed.len())
+                            } else {
+                                format!("u:{}", uid)
+                            },
+                            kind: "user".into(),
+                            name: String::new(),
+                            text: clip(text, 140),
+                            status: String::new(),
+                            ts: ts.clone(),
+                        });
+                    }
+                }
+                if first_prompt.is_none() {
+                    first_prompt = prompt_text;
+                }
+                let Some(blocks) = v
+                    .get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(|c| c.as_array())
+                else {
+                    continue;
+                };
+                for block in blocks {
+                    if block.get("type").and_then(|t| t.as_str()) != Some("tool_result") {
+                        continue;
+                    }
+                    let tid = block
+                        .get("tool_use_id")
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("");
+                    if tid.is_empty() {
+                        continue;
+                    }
+                    let is_error = block
+                        .get("is_error")
+                        .and_then(|b| b.as_bool())
+                        .unwrap_or(false);
+                    if let Some(label) = bg_pending.remove(tid) {
+                        let rtxt = result_text(
+                            block
+                                .get("content")
+                                .unwrap_or(&serde_json::Value::Null),
+                        );
+                        if let Some(p) = rtxt.find("ID: ") {
+                            let sid: String = rtxt[p + 4..]
+                                .chars()
+                                .take_while(|c| {
+                                    c.is_ascii_alphanumeric() || *c == '_' || *c == '-'
+                                })
+                                .collect();
+                            if !sid.is_empty() {
+                                // 记下输出文件路径，用于判断任务是否真的还活着
+                                let out_path = rtxt
+                                    .find("Output is being written to: ")
+                                    .map(|q| {
+                                        rtxt[q + 28..]
+                                            .lines()
+                                            .next()
+                                            .unwrap_or("")
+                                            .trim()
+                                            .trim_end_matches(['.', '"'])
+                                            .to_string()
+                                    })
+                                    .unwrap_or_default();
+                                bg_run.insert(sid, (label, out_path));
+                            }
+                        }
+                    }
+                    if let Some(&i) = tool_index.get(tid) {
+                        if tools[i].status == "running" {
+                            tools[i].status = if is_error { "error" } else { "done" }.into();
+                            if let Some(&fi) = feed_tool_index.get(tid) {
+                                if feed[fi].status == "running" {
+                                    feed[fi].status = tools[i].status.clone();
+                                }
+                            }
+                            if is_error {
+                                tool_error += 1;
+                            } else {
+                                tool_done += 1;
+                            }
+                        }
+                    }
+                    if let Some((subject, active)) = pending_create.remove(tid) {
+                        let text = result_text(
+                            block
+                                .get("content")
+                                .unwrap_or(&serde_json::Value::Null),
+                        );
+                        let num: Option<u32> = text.find("Task #").and_then(|p| {
+                            text[p + 6..]
+                                .chars()
+                                .take_while(|c| c.is_ascii_digit())
+                                .collect::<String>()
+                                .parse()
+                                .ok()
+                        });
+                        if let Some(n) = num {
+                            let key = n.to_string();
+                            if !task_index.contains_key(&key) {
+                                task_index.insert(key.clone(), tasks.len());
+                                tasks.push(ObsTask {
+                                    id: key,
+                                    subject,
+                                    active_form: active,
+                                    status: "pending".into(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let agent_info: Vec<(String, String, String, String)> = agent_calls
+        .iter()
+        .map(|(tid, kind, desc, idx)| {
+            let status = tools
+                .get(*idx)
+                .map(|t| t.status.clone())
+                .unwrap_or_else(|| "running".into());
+            (tid.clone(), kind.clone(), desc.clone(), status)
+        })
+        .collect();
+    let subagents = scan_subagents(&root, dir, id, &agent_info);
+    let sub_running = subagents.iter().any(|s| s.status == "running");
+
+    let tool_running = tool_total.saturating_sub(tool_done + tool_error);
+    if tools.len() > 240 {
+        tools.drain(0..tools.len() - 240);
+    }
+    if feed.len() > 200 {
+        feed.drain(0..feed.len() - 200);
+    }
+
+    if title.trim().is_empty() {
+        title = first_prompt
+            .map(|t| truncate_chars(&t, 120))
+            .unwrap_or_else(|| format!("会话 {}", &id[..8.min(id.len())]));
+    }
+
+    let project_path = read_first_cwd(&root.join(dir)).unwrap_or_default();
+
+    let mut shells: Vec<ObsShell> = Vec::new();
+    // 前台工具只有在本轮对话内、且本轮尚未结束，才算真在跑；
+    // 历史里被中断、没写结果的工具不能当成运行中的 shell。
+    if turn_open {
+        for t in &tools {
+            if (t.name == "Bash" || t.name == "PowerShell")
+                && t.status == "running"
+                && parse_ts_ms(&t.ts).map_or(false, |ms| ms >= turn_started_ms)
+            {
+                shells.push(ObsShell {
+                    id: t.id.clone(),
+                    label: t.summary.clone(),
+                });
+            }
+        }
+    }
+    // 后台任务没有收到结束通知时可能早已随进程退出，用输出文件的新鲜度兜底：
+    // 文件不存在或长时间未写入的，一律不再算作运行中。
+    let now_ms = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let mut bg_list: Vec<(&String, &(String, String))> = bg_run.iter().collect();
+    bg_list.sort_by(|a, b| a.0.cmp(b.0));
+    for (sid, (label, out_path)) in bg_list {
+        if shells.iter().any(|s| &s.id == sid) {
+            continue;
+        }
+        if out_path.is_empty() {
+            continue;
+        }
+        // 输出路径必须属于当前会话：fork/续接之前的旧会话任务早已随旧进程退出，
+        // 只剩文件还躺在磁盘上，不能当成仍在运行。
+        let alive = out_path.contains(id)
+            && fs::metadata(out_path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map(|d| now_ms - (d.as_millis() as i64) < 3 * 3600 * 1000)
+                .unwrap_or(false);
+        if !alive {
+            continue;
+        }
+        shells.push(ObsShell {
+            id: sid.clone(),
+            label: label.clone(),
+        });
+    }
+    let shell_running = !shells.is_empty();
+
+    Ok(ObserverSnapshot {
+        id: id.to_string(),
+        dir: dir.to_string(),
+        title,
+        project_path,
+        model,
+        branch,
+        started_at,
+        last_activity,
+        message_count,
+        tokens,
+        tools,
+        feed,
+        shells,
+        shell_running,
+        tool_total,
+        tool_done,
+        tool_error,
+        tool_running,
+        tasks,
+        subagents,
+        // 整轮对话未结束（turn_open）都算运行中：思考、调用间隙不应显示成空闲绿色
+        agent_running: turn_open || sub_running || tool_running > 0,
+        thinking: false,
+        turn_open,
+        turn_ms,
+        turn_tokens,
+        turn_in,
+        turn_out,
+        turn_cache_read,
+        turn_cache_creation,
+        compacted_at,
+        updated: chrono::Utc::now().timestamp_millis(),
+    })
+}
+
+static OBSERVER_CACHE: OnceLock<Mutex<Option<(String, ObserverSnapshot)>>> = OnceLock::new();
+
+fn observer_cache_key(path: &Path, side: &Path) -> String {
+    let (size, mtime) = file_stat(path);
+    let mut key = format!("{size}:{mtime}");
+    if let Ok(rd) = fs::read_dir(side) {
+        let mut parts: Vec<String> = rd
+            .flatten()
+            .map(|e| {
+                let p = e.path();
+                let (s, m) = file_stat(&p);
+                let name = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                format!("{name}:{s}:{m}")
+            })
+            .collect();
+        parts.sort();
+        key.push('|');
+        key.push_str(&parts.join(","));
+    }
+    key
+}
+
+fn observer_cached(dir: &str, id: &str) -> Result<ObserverSnapshot, String> {
+    if !safe_component(dir) || !safe_component(id) {
+        return Err("非法的会话路径".into());
+    }
+    let root = projects_root().ok_or("未找到 Claude 会话目录")?;
+    let path = root.join(dir).join(format!("{id}.jsonl"));
+    let side = root.join(dir).join(id).join("subagents");
+    let key = observer_cache_key(&path, &side);
+
+    let cache = OBSERVER_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((cached_key, snapshot)) = guard.as_ref() {
+            if cached_key == &key {
+                return Ok(snapshot.clone());
+            }
+        }
+    }
+
+    let snapshot = scan_observer(dir, id)?;
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((key, snapshot.clone()));
+    }
+    Ok(snapshot)
+}
+
 fn git_output(cwd: &Path, args: &[&str]) -> Option<String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(cwd).args(args);
@@ -798,6 +1683,49 @@ fn start_session(cwd: String, mode: Option<String>) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn observer_snapshot(dir: String, id: String) -> Result<ObserverSnapshot, String> {
+    let mut snap = tauri::async_runtime::spawn_blocking(move || observer_cached(&dir, &id))
+        .await
+        .map_err(|e| e.to_string())??;
+    let now = chrono::Utc::now().timestamp_millis();
+    snap.thinking = snap.turn_open && !snap.agent_running && now - snap.last_activity <= 180_000;
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn open_observer(
+    app: tauri::AppHandle,
+    dir: String,
+    id: String,
+    title: String,
+) -> Result<(), String> {
+    if !safe_component(&dir) || !safe_component(&id) {
+        return Err("非法的会话标识".into());
+    }
+    let label = format!("observer-{id}");
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    let payload = serde_json::json!({ "dir": dir, "id": id, "title": title });
+    let script = format!("window.__CCPM_OBSERVER__ = {payload};");
+    let win_title = format!("Agent 观测 · {}", clip(&title, 36));
+    let win = tauri::WebviewWindowBuilder::new(
+        &app,
+        &label,
+        tauri::WebviewUrl::App("observer.html".into()),
+    )
+    .title(win_title)
+    .inner_size(1180.0, 800.0)
+    .min_inner_size(900.0, 600.0)
+    .initialization_script(script)
+    .build()
+    .map_err(|e| e.to_string())?;
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
 fn delete_session(dir: String, id: String) -> Result<(), String> {
     if !safe_component(&dir) || !safe_component(&id) {
         return Err("非法的会话标识".into());
@@ -901,6 +1829,8 @@ pub fn run() {
             list_projects,
             get_session_detail,
             get_git_info,
+            observer_snapshot,
+            open_observer,
             resume_session,
             start_session,
             delete_session,

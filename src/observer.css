@@ -1,0 +1,1792 @@
+@font-face {
+  font-family: "MiSans";
+  src: url("./fonts/MiSans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "MiSans";
+  src: url("./fonts/MiSans-Medium.woff2") format("woff2");
+  font-weight: 500 700;
+  font-display: swap;
+}
+
+:root {
+  --bg: #070a10;
+  --ink: #e6ecf5;
+  --ink-dim: #8794a8;
+  --ink-faint: #55627a;
+  --accent: #d97757;
+  --accent-2: #ffb08f;
+  --teal: #3ddc97;
+  --cyan: #4fc3f7;
+  --danger: #f0616d;
+  --steel: #7d8aa3;
+  --sans: "MiSans", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", Consolas, "SF Mono", monospace;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+#obs {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(1200px 800px at 50% 46%, rgba(40, 60, 95, 0.22), transparent 70%),
+    radial-gradient(900px 640px at 50% 48%, rgba(217, 119, 87, 0.06), transparent 72%),
+    radial-gradient(circle at 50% 50%, #0b111b 0%, #070a10 62%, #05070c 100%);
+}
+
+/* 网格背景 */
+.grid-bg {
+  position: absolute;
+  inset: -2px;
+  background-image:
+    linear-gradient(rgba(90, 120, 160, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(90, 120, 160, 0.05) 1px, transparent 1px);
+  background-size: 46px 46px;
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 28%, rgba(0, 0, 0, 0.25) 68%, transparent 100%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 28%, rgba(0, 0, 0, 0.25) 68%, transparent 100%);
+  pointer-events: none;
+}
+
+/* 雷达扫描 */
+.radar {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(100vmin * 1.2);
+  height: calc(100vmin * 1.2);
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0.32;
+  mix-blend-mode: screen;
+  background: conic-gradient(
+    from 0deg,
+    rgba(61, 220, 151, 0) 0deg,
+    rgba(61, 220, 151, 0.11) 26deg,
+    rgba(61, 220, 151, 0.02) 52deg,
+    transparent 70deg,
+    transparent 360deg
+  );
+  animation: radarSpin 8s linear infinite;
+  transition: opacity 0.6s ease;
+}
+#obs.running .radar {
+  opacity: 0.85;
+  animation-duration: 5s;
+}
+@keyframes radarSpin {
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+/* 扫描光带 */
+.scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 30%;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(61, 220, 151, 0.025) 46%,
+    rgba(61, 220, 151, 0.07) 50%,
+    rgba(61, 220, 151, 0.025) 54%,
+    transparent 100%
+  );
+  animation: scanSweep 8s linear infinite;
+  opacity: 0;
+}
+#obs.running .scan {
+  opacity: 1;
+}
+@keyframes scanSweep {
+  0% {
+    transform: translateY(-40%);
+  }
+  100% {
+    transform: translateY(360%);
+  }
+}
+
+/* 背景命令终端：工具调用以绿色等宽日志持续上移，
+   每行绝对定位、独立匀速上浮，速度由命令活跃度决定 */
+.term-feed {
+  --term-x: clamp(28px, 6vw, 96px);
+  --term-floor: clamp(64px, 10vh, 104px);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  font-family: var(--mono);
+  font-size: clamp(11px, 1.02vw, 12.5px);
+  line-height: 1.55;
+  letter-spacing: 0.2px;
+  opacity: 0.3;
+  transition: opacity 1.4s ease;
+}
+#obs.running .term-feed {
+  opacity: 0.44;
+}
+#obs.compacting .term-feed {
+  opacity: 0;
+  transition: opacity 1.6s ease-in;
+}
+#obs.blasting .term-feed {
+  animation: termBack 1.1s ease-out both;
+}
+@keyframes termBack {
+  from {
+    opacity: 0;
+  }
+}
+.term-line {
+  position: absolute;
+  left: var(--term-x);
+  right: var(--term-x);
+  bottom: var(--term-floor);
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  white-space: nowrap;
+  color: rgba(120, 240, 185, 0.5);
+  will-change: transform, opacity;
+}
+.term-ts {
+  flex: none;
+  color: rgba(110, 170, 140, 0.48);
+}
+.term-tool {
+  flex: none;
+  color: rgba(92, 227, 171, 0.68);
+}
+.term-cmd {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: rgba(150, 255, 205, 0.62);
+}
+.term-cmd.cmd {
+  color: rgba(178, 255, 218, 0.82);
+}
+.term-line.live .term-cmd::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 0.9em;
+  margin-left: 6px;
+  vertical-align: -1px;
+  background: rgba(150, 255, 205, 0.9);
+  animation: caretBlink 1s steps(1) infinite;
+}
+@keyframes caretBlink {
+  50% {
+    opacity: 0;
+  }
+}
+.term-line.err {
+  color: rgba(255, 128, 118, 0.55);
+}
+.term-line.err .term-tool {
+  color: rgba(255, 128, 118, 0.8);
+}
+.term-line.err .term-cmd {
+  color: rgba(255, 150, 140, 0.66);
+}
+.term-line.kind-user .term-tool {
+  color: rgba(255, 180, 140, 0.85);
+}
+.term-line.kind-user .term-cmd {
+  color: rgba(255, 216, 192, 0.66);
+}
+.term-line.kind-ai .term-tool {
+  color: rgba(120, 210, 255, 0.82);
+}
+.term-line.kind-ai .term-cmd {
+  color: rgba(178, 228, 255, 0.64);
+}
+
+/* 任务全部完成的整屏闪光 */
+.done-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(186, 255, 225, 0.3) 0%,
+    rgba(61, 220, 151, 0.1) 30%,
+    rgba(61, 220, 151, 0) 62%
+  );
+}
+#obs.finishing .done-flash {
+  animation: doneFlash 1.9s ease-out 1;
+}
+@keyframes doneFlash {
+  0% {
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  32% {
+    opacity: 0.35;
+  }
+  52% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* 会话压缩：整屏慢慢收缩成一团，压缩结束再爆开
+   （整张 SVG 不做逐帧 blur 滤镜，缩放走合成层，提亮交给覆盖层） */
+#obs.compacting #stage {
+  transform: scale(0.035);
+  opacity: 0.92;
+  transition: transform 2.4s cubic-bezier(0.55, 0.06, 0.68, 0.19), opacity 2.4s ease-in;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+/* 收缩期间冻结内部动画，避免缩放时整树反复重绘 */
+#obs.compacting #stage * {
+  animation-play-state: paused;
+}
+.compact-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(255, 226, 207, 0.85) 0%,
+    rgba(255, 157, 116, 0.45) 20%,
+    rgba(217, 119, 87, 0.16) 42%,
+    transparent 66%
+  );
+  transition: opacity 2.4s ease-in;
+}
+#obs.compacting .compact-glow {
+  opacity: 0.8;
+}
+#obs.blasting .compact-glow {
+  opacity: 0;
+  transition: opacity 0.45s ease-out;
+}
+#obs.compacting .hud,
+#obs.compacting .hud-top,
+#obs.compacting .radar {
+  opacity: 0;
+  transition: opacity 1.8s ease-in;
+}
+#obs.blasting #stage {
+  animation: stageBlast 0.85s cubic-bezier(0.12, 0.9, 0.25, 1) both;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+@keyframes stageBlast {
+  0% {
+    transform: scale(0.035);
+    opacity: 0.92;
+  }
+  55% {
+    transform: scale(1.07);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+#obs.blasting .hud,
+#obs.blasting .hud-top,
+#obs.blasting .radar {
+  animation: hudBack 0.5s ease-out both;
+}
+@keyframes hudBack {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.core-ripple.amber {
+  stroke: var(--accent);
+}
+.burst-dot.amber {
+  fill: var(--accent);
+}
+.burst-dot.amber.pale {
+  fill: #ffe2cf;
+}
+
+/* ============ 画布 ============ */
+#stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  transform-origin: 50% 50%;
+}
+
+/* ============ 连线 ============ */
+.link {
+  fill: none;
+  stroke-width: 1.2;
+  stroke: rgba(125, 138, 163, 0.24);
+  transition: stroke 0.4s ease, opacity 0.4s ease;
+}
+.link.tool.done {
+  stroke: rgba(61, 220, 151, 0.24);
+}
+.link.tool.hot {
+  stroke: rgba(61, 220, 151, 0.6);
+  stroke-dasharray: 5 9;
+  animation: dashFlow 1.6s linear infinite;
+  filter: url(#glow);
+}
+.link.plan {
+  stroke: rgba(217, 119, 87, 0.22);
+  stroke-dasharray: 2 5;
+}
+.link.sub {
+  stroke: rgba(79, 195, 247, 0.22);
+  stroke-dasharray: 2 5;
+}
+.link.sig {
+  stroke: rgba(125, 138, 163, 0.18);
+  stroke-dasharray: 1 6;
+}
+.link.running,
+.link.active {
+  stroke-width: 1.8;
+  stroke-dasharray: 7 12;
+  animation: dashFlow 0.7s linear infinite;
+  filter: url(#glow);
+}
+.link.running {
+  stroke: rgba(61, 220, 151, 0.9);
+}
+.link.plan.active {
+  stroke: rgba(255, 176, 143, 0.9);
+}
+.link.sub.active {
+  stroke: rgba(79, 195, 247, 0.9);
+}
+.link.error {
+  stroke: rgba(240, 97, 109, 0.55);
+}
+@keyframes dashFlow {
+  to {
+    stroke-dashoffset: -19;
+  }
+}
+
+/* ============ 背景环 ============ */
+.ring-base {
+  fill: none;
+  stroke: rgba(120, 150, 190, 0.08);
+  stroke-width: 1;
+}
+.ring-dash {
+  fill: none;
+  stroke: rgba(120, 150, 190, 0.16);
+  stroke-width: 1;
+  stroke-dasharray: 1 9;
+  animation: spinC 70s linear infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+.ring-tick {
+  fill: none;
+  stroke: rgba(120, 150, 190, 0.12);
+  stroke-width: 1;
+  stroke-dasharray: 2 12;
+  animation: spinC 40s linear infinite reverse;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+/* ============ 节点 ============ */
+.node {
+  cursor: default;
+  transition: opacity 0.5s ease;
+}
+.node .node-halo {
+  fill: rgba(125, 138, 163, 0.08);
+  animation: breatheSoft 4.5s ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+  transition: fill 0.4s ease;
+}
+.node .node-disc {
+  fill: #0f1621;
+  stroke: rgba(125, 138, 163, 0.5);
+  stroke-width: 1.4;
+  transition: stroke 0.4s ease, fill 0.4s ease;
+}
+.node .node-ico {
+  fill: none;
+  stroke: var(--steel);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke 0.4s ease;
+}
+.node .node-ring {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 2;
+  stroke-dasharray: 4 6;
+}
+.node .node-name {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  fill: var(--ink-dim);
+  text-anchor: middle;
+  transition: fill 0.4s ease;
+}
+.node .node-val {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  fill: #cfe0f2;
+  text-anchor: middle;
+  transition: fill 0.4s ease;
+}
+.node .node-count {
+  fill: rgba(7, 12, 18, 0.95);
+  stroke: rgba(61, 220, 151, 0.5);
+  stroke-width: 1;
+}
+.node .node-count-t {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  fill: var(--teal);
+  text-anchor: middle;
+}
+
+/* 工具 */
+.node.tool.running .node-disc {
+  fill: #0e1d1a;
+  stroke: var(--teal);
+  filter: url(#glow);
+}
+.node.tool.running .node-halo {
+  fill: rgba(61, 220, 151, 0.24);
+  animation: haloPulse 1.5s ease-in-out infinite;
+}
+.node.tool.running .node-ico {
+  stroke: var(--teal);
+}
+.node.tool.running .node-ring {
+  stroke: rgba(61, 220, 151, 0.7);
+  animation: spinC 3s linear infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+.node.tool.running .node-name {
+  fill: #9df8cd;
+}
+.node.tool.error .node-disc {
+  stroke: var(--danger);
+}
+.node.tool.error .node-ico {
+  stroke: var(--danger);
+}
+.node.tool.error .node-name {
+  fill: #f39aa2;
+}
+.node.tool.done .node-ico {
+  stroke: rgba(120, 205, 182, 0.9);
+}
+/* 近期用过的工具：发光 + 跳动 */
+.node.tool.hot:not(.parked) .node-disc {
+  stroke: var(--teal);
+  filter: url(#glow);
+}
+.node.tool.hot:not(.parked) .node-ico {
+  stroke: var(--teal);
+}
+.node.tool.hot:not(.parked) .node-halo {
+  fill: rgba(61, 220, 151, 0.18);
+  animation: haloPulse 2.2s ease-in-out infinite;
+}
+.node.tool.hot:not(.parked):not(.running) .inner {
+  animation: nodeSwing 1.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.node.tool.hot:not(.parked) .node-name {
+  fill: #9df8cd;
+}
+/* 冷工具：上方横排，缩小 */
+.node.tool.parked .inner {
+  transform: scale(0.92);
+}
+.node.tool.parked .node-name {
+  font-size: 9.5px;
+  fill: var(--ink-faint);
+}
+
+/* 计划 */
+.node.plan .node-disc {
+  fill: #1a1310;
+  stroke: rgba(217, 119, 87, 0.55);
+}
+.node.plan .node-ico {
+  stroke: var(--accent);
+}
+.node.plan .node-name {
+  fill: #e6bda9;
+}
+.node.plan.running .node-disc {
+  stroke: var(--accent-2);
+  filter: url(#glow);
+}
+.node.plan.running .node-halo {
+  fill: rgba(255, 176, 143, 0.2);
+  animation: haloPulse 1.5s ease-in-out infinite;
+}
+.node.plan.running .node-ring {
+  stroke: rgba(255, 176, 143, 0.7);
+  animation: spinC 3.4s linear infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+.node.plan.running .node-name {
+  fill: var(--accent-2);
+}
+
+/* 子代理 */
+.node.sub .node-disc {
+  fill: #08131d;
+  stroke: rgba(79, 195, 247, 0.5);
+}
+.node.sub .node-ico {
+  stroke: var(--cyan);
+}
+.node.sub .node-name {
+  fill: #a9d6ef;
+}
+.node.sub .orbit-dot {
+  fill: rgba(79, 195, 247, 0.75);
+  transition: fill 0.4s ease;
+}
+.node.sub.running .node-disc {
+  stroke: var(--cyan);
+  filter: url(#glow);
+}
+.node.sub.running .node-halo {
+  fill: rgba(79, 195, 247, 0.18);
+  animation: haloPulse 1.7s ease-in-out infinite;
+}
+.node.sub.running .orbit {
+  animation: spinC 5s linear infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+.node.sub.running .orbit-dot {
+  fill: var(--cyan);
+}
+.node.sub.error .node-disc {
+  stroke: var(--danger);
+}
+.node.sub.error .node-ico,
+.node.sub.error .orbit-dot {
+  fill: var(--danger);
+  stroke: var(--danger);
+}
+
+/* 信号 */
+.node.sig .node-disc {
+  fill: #0c141e;
+  stroke: rgba(125, 138, 163, 0.45);
+}
+.node.sig .node-val {
+  fill: #bcd0e6;
+}
+.node.sig .node-name {
+  fill: var(--ink-faint);
+  font-size: 10px;
+  letter-spacing: 0.5px;
+}
+.node.sig.accent .node-disc {
+  stroke: rgba(217, 119, 87, 0.5);
+}
+.node.sig.accent .node-val {
+  fill: var(--accent-2);
+}
+.node.sig.teal .node-disc {
+  stroke: rgba(61, 220, 151, 0.45);
+}
+.node.sig.teal .node-val {
+  fill: var(--teal);
+}
+
+@keyframes breatheSoft {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+@keyframes haloPulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+@keyframes spinC {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 节点入场 */
+.node.spawn .node-disc,
+.node.spawn .node-ico,
+.node.spawn .node-halo {
+  animation: nodePop 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+.node.spawn .node-name,
+.node.spawn .node-val {
+  animation: fadeIn 0.7s ease 0.12s both;
+}
+@keyframes nodePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.15);
+  }
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 节点内部层：跳动放大 + 来回甩 */
+.node .inner {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.node.running .inner {
+  animation: nodeSwing 1.1s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.node.running.spawn .inner {
+  animation: none;
+}
+@keyframes nodeSwing {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+  22% {
+    transform: scale(1.15) rotate(-6deg);
+  }
+  50% {
+    transform: scale(1.07) rotate(5deg);
+  }
+  76% {
+    transform: scale(1.15) rotate(-4deg);
+  }
+}
+
+/* 环境微粒：两层反向缓旋 */
+.g-ambient {
+  animation: spinC 170s linear infinite;
+}
+.g-ambient.rev {
+  animation-direction: reverse;
+  animation-duration: 230s;
+}
+.ambient-dot {
+  fill: rgba(125, 138, 163, 0.55);
+  animation: twinkle 4.5s ease-in-out infinite;
+}
+.ambient-dot.hot {
+  fill: rgba(61, 220, 151, 0.85);
+}
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 0.12;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+/* 外圈火花：最近的工具调用 */
+.spark {
+  pointer-events: none;
+}
+.spark.done {
+  fill: rgba(61, 220, 151, 0.55);
+}
+.spark.error {
+  fill: rgba(240, 97, 109, 0.8);
+}
+.spark.running {
+  fill: #9df8cd;
+  filter: url(#glow);
+  animation: sparkPulse 1.1s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes sparkPulse {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.6);
+  }
+}
+
+/* 状态跃迁冲击波 */
+.shock {
+  fill: none;
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: shockOut 0.9s cubic-bezier(0.2, 0.6, 0.3, 1) forwards;
+  pointer-events: none;
+}
+.shock.done {
+  stroke: var(--teal);
+}
+.shock.error {
+  stroke: var(--danger);
+}
+@keyframes shockOut {
+  0% {
+    transform: scale(0.4);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(3.6);
+    opacity: 0;
+  }
+}
+
+/* 往返光点（工具 ↔ AGENT） */
+.flow-dot {
+  fill: var(--steel);
+  pointer-events: none;
+  transition: fill 0.4s ease;
+}
+.flow-dot.done {
+  fill: rgba(61, 220, 151, 0.75);
+}
+.flow-dot.running {
+  fill: #9df8cd;
+  filter: url(#glow);
+}
+.flow-dot.error {
+  fill: var(--danger);
+}
+
+/* 空分区占位 */
+.node.sig.empty .node-disc {
+  stroke-dasharray: 3 4;
+  opacity: 0.55;
+}
+.node.sig.empty .node-name {
+  fill: var(--ink-faint);
+  opacity: 0.8;
+}
+
+/* ============ 引擎核心 ============ */
+#g-core .core-halo {
+  fill: url(#core-halo);
+  animation: coreBreathe 3s ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+  transition: fill 0.9s ease;
+}
+#g-core .core-orb {
+  fill: url(#core-fill);
+  filter: url(#glow-strong);
+  transition: fill 0.9s ease;
+}
+/* 空闲时绿色，运行时保持橘色 */
+#obs.idle #g-core .core-halo {
+  fill: url(#core-halo-green);
+}
+#obs.idle #g-core .core-orb {
+  fill: url(#core-fill-green);
+}
+#obs.idle #g-core .core-ring-a {
+  stroke: rgba(61, 220, 151, 0.5);
+}
+#obs.idle #g-core .core-ring-b {
+  stroke: rgba(61, 220, 151, 0.26);
+}
+#obs.idle #g-core .fin {
+  stroke: rgba(61, 220, 151, 0.45);
+}
+#obs.idle #g-core .fin-hot {
+  stroke: rgba(157, 248, 205, 0.8);
+}
+#obs.idle #g-core .core-label {
+  fill: #0b3323;
+}
+/* 任务执行中：球体跳动 */
+#obs.running #g-core .core-body {
+  animation: coreJump 0.95s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+@keyframes coreJump {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  28% {
+    transform: scale(1.16);
+  }
+  52% {
+    transform: scale(0.95);
+  }
+  74% {
+    transform: scale(1.09);
+  }
+  88% {
+    transform: scale(0.98);
+  }
+}
+#g-core .core-inner {
+  fill: rgba(255, 246, 238, 0.92);
+  filter: url(#glow);
+}
+/* 完成瞬间的白色闪光层 */
+#g-core .core-flash {
+  fill: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+#obs.finishing #g-core .core-flash {
+  animation: coreFlash 1.6s ease-out 1;
+}
+@keyframes coreFlash {
+  0% {
+    opacity: 0;
+    transform: scale(1);
+  }
+  12% {
+    opacity: 0.95;
+    transform: scale(1.18);
+  }
+  34% {
+    opacity: 0.25;
+    transform: scale(1.04);
+  }
+  52% {
+    opacity: 0.6;
+    transform: scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+/* 光环随熄火脉冲外扩 */
+#obs.finishing #g-core .core-halo {
+  animation: haloPulse 1.7s cubic-bezier(0.15, 0.7, 0.3, 1) 1;
+}
+@keyframes haloPulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  28% {
+    transform: scale(1.6);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.02);
+    opacity: 0.85;
+  }
+}
+/* 熄火回弹 */
+#obs.finishing #g-core .core-body {
+  animation: coreSettle 1.4s cubic-bezier(0.22, 1, 0.36, 1) 1;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+@keyframes coreSettle {
+  0% {
+    transform: scale(1);
+  }
+  18% {
+    transform: scale(1.2);
+  }
+  46% {
+    transform: scale(0.93);
+  }
+  70% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+/* 完成扩散环与爆散粒子 */
+.core-ripple {
+  fill: none;
+  stroke: var(--teal);
+  stroke-width: 2.2;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rippleOut 1.35s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+  pointer-events: none;
+}
+@keyframes rippleOut {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(3.4);
+    opacity: 0;
+  }
+}
+/* 宽光晕环：更粗更淡，扩到更远，托住整场爆发的体量 */
+.core-ripple.wide {
+  stroke-width: 7;
+  animation: rippleOutWide 1.8s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+@keyframes rippleOutWide {
+  0% {
+    transform: scale(0.5);
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(5.4);
+    opacity: 0;
+  }
+}
+/* 爆发射线：从核心向外抽出的细长光束 */
+.burst-ray {
+  stroke: var(--teal);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-dashoffset: var(--len);
+  animation: rayGrow 0.95s cubic-bezier(0.12, 0.75, 0.25, 1) forwards;
+  pointer-events: none;
+}
+.burst-ray.pale {
+  stroke: #d6ffec;
+}
+@keyframes rayGrow {
+  0% {
+    stroke-dashoffset: var(--len);
+    opacity: 0.95;
+  }
+  40% {
+    stroke-dashoffset: 0;
+    opacity: 0.9;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+.burst-dot {
+  fill: var(--teal);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: burstOut 1.15s cubic-bezier(0.15, 0.7, 0.3, 1) forwards;
+  pointer-events: none;
+}
+.burst-dot.pale {
+  fill: #d6ffec;
+}
+@keyframes burstOut {
+  0% {
+    transform: translate(0, 0) scale(1);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(var(--tx), var(--ty)) scale(0.15);
+    opacity: 0;
+  }
+}
+#g-core .core-ring-a {
+  fill: none;
+  stroke: rgba(255, 176, 143, 0.5);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 7;
+  animation: spinC 16s linear infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+#g-core .core-ring-b {
+  fill: none;
+  stroke: rgba(255, 176, 143, 0.28);
+  stroke-width: 1;
+  stroke-dasharray: 1 5;
+  animation: spinC 9s linear infinite reverse;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+#g-core .turbine {
+  animation: spinC 12s linear infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+#g-core .fin {
+  stroke: rgba(217, 119, 87, 0.55);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+#g-core .fin-hot {
+  stroke: rgba(255, 176, 143, 0.85);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+}
+#obs.running #g-core .core-halo {
+  animation-duration: 1.9s;
+}
+#obs.running #g-core .turbine {
+  animation-duration: 6s;
+}
+#g-core .core-label {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  fill: #2a150d;
+  text-anchor: middle;
+  transition: fill 0.5s ease;
+}
+/* 思考小球（与外围小球同款） */
+#g-core .think-ball {
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+#g-core .think-link {
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  stroke: rgba(255, 176, 143, 0.4);
+  stroke-width: 1.2;
+  stroke-dasharray: 3 6;
+  animation: dashFlow 1.2s linear infinite;
+}
+#obs.thinking #g-core .think-ball,
+#obs.thinking #g-core .think-link {
+  opacity: 1;
+}
+#g-core .tb-inner {
+  animation: thinkBob 2.6s ease-in-out infinite;
+}
+#g-core .tb-halo {
+  fill: rgba(255, 176, 143, 0.16);
+  animation: thinkPulse 1.9s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+#g-core .tb-disc {
+  fill: #1a1310;
+  stroke: var(--accent-2);
+  stroke-width: 1.4;
+  filter: url(#glow);
+}
+#g-core .tb-ico {
+  fill: none;
+  stroke: var(--accent-2);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#g-core .tb-name {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  fill: #e6bda9;
+  text-anchor: middle;
+  letter-spacing: 1px;
+}
+/* 右侧四颗本轮 token 球：输入 / 输出 / 缓存 / 非缓存 */
+#g-core .token-group {
+  pointer-events: none;
+}
+#g-core .token-ball {
+  pointer-events: auto;
+}
+#g-core .token-link {
+  stroke-width: 1.1;
+  stroke-dasharray: 3 7;
+  animation: dashFlow 1.5s linear infinite;
+  transition: opacity 0.4s ease;
+}
+#g-core .token-link.tk-input {
+  stroke: rgba(79, 195, 247, 0.35);
+}
+#g-core .token-link.tk-output {
+  stroke: rgba(217, 119, 87, 0.38);
+}
+#g-core .token-link.tk-cache {
+  stroke: rgba(61, 220, 151, 0.35);
+}
+#g-core .token-link.tk-raw {
+  stroke: rgba(169, 139, 255, 0.35);
+}
+#g-core .tk-size {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0.88);
+  transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+#g-core .token-ball.active .tk-size {
+  transform: scale(1.16);
+}
+#g-core .tk-inner {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+#g-core .tk-halo {
+  fill: rgba(125, 138, 163, 0.12);
+  animation: thinkPulse 2.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+#g-core .tk-disc {
+  fill: #0a1018;
+  stroke: var(--steel);
+  stroke-width: 1.3;
+}
+#g-core .tk-val {
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  fill: var(--steel);
+  text-anchor: middle;
+}
+#g-core .token-ball.tk-input .tk-disc {
+  stroke: var(--cyan);
+}
+#g-core .token-ball.tk-input .tk-val {
+  fill: var(--cyan);
+}
+#g-core .token-ball.tk-input .tk-halo {
+  fill: rgba(79, 195, 247, 0.13);
+}
+#g-core .token-ball.tk-output .tk-disc {
+  stroke: var(--accent);
+}
+#g-core .token-ball.tk-output .tk-val {
+  fill: var(--accent-2);
+}
+#g-core .token-ball.tk-output .tk-halo {
+  fill: rgba(217, 119, 87, 0.15);
+}
+#g-core .token-ball.tk-cache .tk-disc {
+  stroke: var(--teal);
+}
+#g-core .token-ball.tk-cache .tk-val {
+  fill: #9df8cd;
+}
+#g-core .token-ball.tk-cache .tk-halo {
+  fill: rgba(61, 220, 151, 0.14);
+}
+#g-core .token-ball.tk-raw .tk-disc {
+  stroke: #a98bff;
+}
+#g-core .token-ball.tk-raw .tk-val {
+  fill: #cdbcff;
+}
+#g-core .token-ball.tk-raw .tk-halo {
+  fill: rgba(169, 139, 255, 0.13);
+}
+#g-core .token-ball.jump .tk-inner {
+  animation: tkJump 0.62s cubic-bezier(0.3, 1.35, 0.5, 1) 1;
+}
+@keyframes tkJump {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  35% {
+    transform: translateY(-11px) scale(1.12);
+  }
+  70% {
+    transform: translateY(2px) scale(0.98);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+#g-core .token-group.pop .tk-inner {
+  animation: tokenPop 0.5s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+@keyframes tokenPop {
+  0% {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes thinkBob {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  30% {
+    transform: translate(4px, -6px);
+  }
+  62% {
+    transform: translate(-4px, 3px);
+  }
+  84% {
+    transform: translate(3px, 2px);
+  }
+}
+@keyframes thinkPulse {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes coreBreathe {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+}
+
+/* ============ HUD ============ */
+.hud {
+  position: absolute;
+  background: linear-gradient(160deg, rgba(16, 22, 33, 0.82), rgba(10, 14, 22, 0.72));
+  border: 1px solid rgba(120, 150, 190, 0.14);
+  border-radius: 14px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+.hud-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  color: var(--ink-faint);
+  text-transform: uppercase;
+}
+.hud-label .oicon {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: var(--ink-faint);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.oicon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hud-top {
+  position: absolute;
+  top: 18px;
+  left: 22px;
+  right: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  pointer-events: none;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.live-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--ink-faint);
+  position: relative;
+  flex: none;
+  transition: background 0.4s ease;
+}
+.live-dot::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  opacity: 0;
+}
+.live-dot.running {
+  background: var(--teal);
+  color: var(--teal);
+  box-shadow: 0 0 12px var(--teal);
+}
+.live-dot.running::after {
+  animation: ping 1.6s ease-out infinite;
+}
+@keyframes ping {
+  0% {
+    opacity: 0.8;
+    transform: scale(0.5);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+.kicker {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  color: var(--accent);
+  opacity: 0.85;
+}
+.title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--ink);
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 46vw;
+}
+.hud-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  pointer-events: auto;
+}
+/* 运行中的每个 shell 一个球，右侧竖排，由 JS 物理驱动（有碰撞体积、会轻微弹跳） */
+.shell-dots {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 12px;
+  width: 56px;
+  pointer-events: none;
+  z-index: 5;
+}
+.shell-dot {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  opacity: 0;
+  transform: translate3d(0, var(--y, -80px), 0);
+  pointer-events: auto;
+  cursor: default;
+}
+.shell-dot.in {
+  opacity: 1;
+  transition: opacity 0.3s ease;
+}
+.shell-core {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 44%, #0e1d1a 0%, #0b1915 68%, #08120f 100%);
+  border: 1.5px solid var(--teal);
+  box-shadow: 0 0 10px rgba(61, 220, 151, 0.55), 0 0 22px rgba(61, 220, 151, 0.22);
+  transition: transform 0.18s ease;
+}
+.shell-dot:hover .shell-core {
+  transform: scale(1.12);
+}
+.shell-core::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(61, 220, 151, 0.22) 0%, rgba(61, 220, 151, 0) 70%);
+  animation: haloPulse 1.5s ease-in-out infinite;
+  pointer-events: none;
+}
+.shell-core::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 1px dashed rgba(61, 220, 151, 0.6);
+  animation: spinC 3s linear infinite;
+  pointer-events: none;
+}
+.shell-core svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: var(--teal);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@keyframes orbPing {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.4px;
+  color: var(--ink-dim);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(120, 150, 190, 0.14);
+  white-space: nowrap;
+}
+.chip .chip-ico {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.chip-status.running {
+  color: var(--teal);
+  border-color: rgba(61, 220, 151, 0.35);
+  background: rgba(61, 220, 151, 0.08);
+}
+.chip-status.idle {
+  color: var(--ink-dim);
+}
+.chip-status.thinking {
+  color: var(--accent-2);
+  border-color: rgba(255, 176, 143, 0.35);
+  background: rgba(255, 176, 143, 0.08);
+}
+.chip-status.thinking .dot {
+  animation: blink 1.4s ease-in-out infinite;
+}
+.chip .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+.chip-status.running .dot {
+  animation: blink 1.4s ease-in-out infinite;
+}
+@keyframes blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.hud-tools {
+  left: 22px;
+  bottom: 22px;
+  padding: 13px 14px 14px;
+  min-width: 176px;
+}
+.hud-tokens {
+  right: 22px;
+  bottom: 22px;
+  padding: 13px 14px 14px;
+  min-width: 196px;
+}
+.token-counters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 14px;
+  margin-top: 11px;
+}
+.token-counters .tc {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--ink-faint);
+  letter-spacing: 0.5px;
+}
+.token-counters .tc b {
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1;
+}
+.token-counters .tc.inp b {
+  color: var(--teal);
+}
+.token-counters .tc.out b {
+  color: var(--accent-2);
+}
+.token-counters .tc.hit b {
+  color: var(--accent-2);
+  text-shadow: 0 0 12px rgba(255, 176, 143, 0.35);
+}
+.token-counters .tc.wide {
+  grid-column: 1 / -1;
+}
+.token-counters .tc.wide b {
+  font-size: 21px;
+  color: var(--teal);
+  text-shadow: 0 0 14px rgba(61, 220, 151, 0.45);
+  transition: color 0.5s ease, text-shadow 0.5s ease;
+}
+#obs.idle .token-counters .tc.wide b {
+  color: rgba(61, 220, 151, 0.42);
+  text-shadow: none;
+}
+.hud-tokens.receiving {
+  border-color: rgba(61, 220, 151, 0.55);
+  animation: panelRecv 1.15s ease-out 1;
+}
+@keyframes panelRecv {
+  0% {
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  }
+  22% {
+    box-shadow: 0 0 28px rgba(61, 220, 151, 0.5), inset 0 0 14px rgba(61, 220, 151, 0.22);
+  }
+  100% {
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  }
+}
+.tool-counters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  margin-top: 11px;
+}
+.tool-counters .tc {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--ink-faint);
+  letter-spacing: 0.5px;
+}
+.tool-counters .tc b {
+  font-family: var(--mono);
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1;
+}
+.tool-counters .tc.done b {
+  color: var(--teal);
+}
+.tool-counters .tc.error b {
+  color: var(--danger);
+}
+.tool-counters .tc.running b {
+  color: var(--accent-2);
+}
+.tool-counters .tc.running.is-live b {
+  text-shadow: 0 0 12px rgba(255, 176, 143, 0.7);
+}
+
+/* tooltip */
+.tooltip {
+  position: absolute;
+  z-index: 30;
+  max-width: 340px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(10, 16, 24, 0.96);
+  border: 1px solid rgba(120, 150, 190, 0.22);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 12px));
+  transition: opacity 0.15s ease;
+}
+.tooltip .tt-name {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--teal);
+  letter-spacing: 0.5px;
+}
+.tooltip .tt-sum {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--ink-dim);
+  line-height: 1.5;
+  word-break: break-all;
+  white-space: normal;
+  user-select: text;
+}
+
+/* shell 小球：向左展开、单行显示命令 */
+.tooltip.shell-tip {
+  transform: translate(-100%, -50%);
+  max-width: none;
+  width: max-content;
+  white-space: nowrap;
+}
+.tooltip.shell-tip .tt-sum {
+  margin-top: 0;
+  white-space: nowrap;
+  word-break: normal;
+  font-family: var(--mono);
+}
+
+/* 离线覆盖 */
+.offline {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  background: rgba(7, 10, 16, 0.72);
+  z-index: 20;
+}
+.offline-ring {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 2px solid rgba(240, 97, 109, 0.25);
+  border-top-color: var(--danger);
+  animation: spinC 1s linear infinite;
+}
+.offline-text {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: var(--ink-dim);
+  max-width: 70vw;
+  text-align: center;
+}
+
+.hidden {
+  display: none !important;
+}
+
+@media (max-width: 900px) {
+  .hud-tools {
+    padding: 10px 11px 11px;
+    min-width: 150px;
+  }
+  .hud-tokens {
+    padding: 10px 11px 11px;
+    min-width: 168px;
+  }
+  .token-counters .tc b {
+    font-size: 13px;
+  }
+  .tool-counters .tc b {
+    font-size: 16px;
+  }
+  .title {
+    max-width: 38vw;
+  }
+}

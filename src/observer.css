@@ -1528,6 +1528,36 @@ body {
     opacity: 0;
   }
 }
+.sound-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 25px;
+  padding: 0;
+  pointer-events: auto;
+  border-radius: 999px;
+  color: var(--ink-dim);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(120, 150, 190, 0.14);
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s, background 0.2s, transform 0.15s;
+}
+.sound-toggle:hover {
+  color: var(--ink);
+  border-color: rgba(120, 150, 190, 0.3);
+}
+.sound-toggle:active {
+  transform: scale(0.94);
+}
+.sound-toggle.off {
+  color: var(--ink-faint);
+  opacity: 0.6;
+}
+.sound-toggle .oicon {
+  width: 14px;
+  height: 14px;
+}
 .chip {
   display: inline-flex;
   align-items: center;

@@ -110,6 +110,7 @@ const SFX_SRC = {
 const SFX_VOL = { tool: 0.3, done: 0.5 };
 const sfxPool = { tool: [], done: [] };
 let sfxReady = false;
+let sfxEnabled = localStorage.getItem("obs.sfx") !== "0";
 
 function initSfx() {
   if (sfxReady) return;
@@ -124,7 +125,26 @@ function initSfx() {
   }
 }
 
+function initSfxToggle() {
+  const btn = $("sound-toggle");
+  if (!btn) return;
+  const paint = () => {
+    const use = btn.querySelector("use");
+    if (use) use.setAttribute("href", sfxEnabled ? "#o-sound-on" : "#o-sound-off");
+    btn.classList.toggle("off", !sfxEnabled);
+    btn.setAttribute("aria-pressed", String(sfxEnabled));
+  };
+  paint();
+  btn.addEventListener("click", () => {
+    sfxEnabled = !sfxEnabled;
+    localStorage.setItem("obs.sfx", sfxEnabled ? "1" : "0");
+    paint();
+    if (sfxEnabled) playSfx("tool");
+  });
+}
+
 function playSfx(kind) {
+  if (!sfxEnabled) return;
   const pool = sfxPool[kind];
   if (!pool || !pool.length) return;
   const a = pool.find((x) => x.paused || x.ended) || pool[0];
@@ -1889,6 +1909,7 @@ window.addEventListener("resize", onResize);
 
 /* ---------------- 启动 ---------------- */
 initSfx();
+initSfxToggle();
 initGauge();
 layout = computeLayout();
 renderSkeleton();

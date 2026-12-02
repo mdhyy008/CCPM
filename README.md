@@ -50,6 +50,6 @@ tauri build --no-bundle
 ## 关于
 
 - 缩写：CCPM
-- 版本：1.0.53
+- 版本：1.0.57
 - 开发者：明灯花月夜
 - 网址：https://mdhyy.cn

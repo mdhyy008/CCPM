@@ -102,6 +102,49 @@ const svgEl = (tag, attrs) => {
   return e;
 };
 
+/* ---------------- 音效 ---------------- */
+const SFX_SRC = {
+  tool: new URL("./sfx/fs_339133_Beep-Touch-wav.mp3", import.meta.url).href,
+  done: new URL("./sfx/fs_541985_GASP_Chimes_Success_4-wav.mp3", import.meta.url).href,
+};
+const SFX_VOL = { tool: 0.3, done: 0.5 };
+const sfxPool = { tool: [], done: [] };
+let sfxReady = false;
+
+function initSfx() {
+  if (sfxReady) return;
+  sfxReady = true;
+  for (const kind in SFX_SRC) {
+    for (let i = 0; i < 2; i++) {
+      const a = new Audio(SFX_SRC[kind]);
+      a.preload = "auto";
+      a.volume = SFX_VOL[kind];
+      sfxPool[kind].push(a);
+    }
+  }
+}
+
+function playSfx(kind) {
+  const pool = sfxPool[kind];
+  if (!pool || !pool.length) return;
+  const a = pool.find((x) => x.paused || x.ended) || pool[0];
+  try {
+    a.currentTime = 0;
+  } catch {
+    // 尚未加载完成，忽略
+  }
+  a.play().catch(() => {});
+}
+
+let lastToolSfx = 0;
+function playToolSfx() {
+  const now = performance.now();
+  // 同一轮多个工具结束只响一声
+  if (now - lastToolSfx < 160) return;
+  lastToolSfx = now;
+  playSfx("tool");
+}
+
 /* ---------------- 画布与布局 ---------------- */
 const stage = $("stage");
 const gRings = $("g-rings");
@@ -225,7 +268,7 @@ function updateTokenTotal(total) {
       tokenAnim = 0;
       return;
     }
-    const inc = Math.sign(diff) * Math.min(40, Math.max(0.5, Math.abs(diff) * 0.012));
+    const inc = Math.sign(diff) * Math.max(1, Math.abs(diff) * 0.06);
     tokenShown = Math.abs(inc) >= Math.abs(diff) ? tokenTarget : tokenShown + inc;
     writtenTokens(Math.round(tokenShown));
     tokenAnim = requestAnimationFrame(step);
@@ -699,6 +742,7 @@ function syncAll(targets) {
     if (rec.kind === "tool") {
       if (rec.lastStatus === "running" && t.status !== "running" && rec.pos) {
         spawnShock(rec.pos.x, rec.pos.y, t.status);
+        if (t.status !== "error") playToolSfx();
       }
       rec.lastStatus = t.status;
     }
@@ -1386,23 +1430,26 @@ function hideTip() {
 let prevState = "idle";
 
 function renderHeader(data) {
-  const running = !!data.agent_running;
-  const thinking = !running && !!data.thinking;
+  const busy = !!data.agent_running;
+  // 思考态优先于运行态：本轮未结束但没有任何工具/子代理在跑时显示思考小球
+  const thinking = busy && !!data.thinking;
+  const running = busy && !thinking;
   const title = data.title || target?.title || "Agent 观测";
   $("obs-title").textContent = title;
   document.title = `Agent 观测 · ${title}`;
-  $("live-dot").classList.toggle("running", running);
+  $("live-dot").classList.toggle("running", busy);
   $("obs").classList.toggle("running", running);
   $("obs").classList.toggle("thinking", thinking);
-  $("obs").classList.toggle("idle", !running && !thinking);
+  $("obs").classList.toggle("idle", !busy && !thinking);
 
-  const state = running ? "running" : thinking ? "thinking" : "idle";
+  const state = thinking ? "thinking" : running ? "running" : "idle";
   if (prevState !== "idle" && state === "idle") {
     // 任务全部结束：token 计数立即收尾到位
     snapPanel = true;
     snapBalls = true;
     celebrateDone();
     flyTokenToPanel();
+    playSfx("done");
   } else if (state !== "idle") {
     if (tokenHidden) showTokenSat();
   } else if (!tokenHidden) {
@@ -1557,6 +1604,82 @@ function renderToolsHud(data) {
     <span class="tc running ${data.tool_running ? "is-live" : ""}"><b>${data.tool_running || 0}</b>运行</span>`;
 }
 
+/* ---------------- 速率仪表盘 ---------------- */
+let gaugeInited = false;
+let gaugeSamples = [];
+let gaugeRate = 0;
+const GAUGE_WINDOW_MS = 12000;
+// 量程固定 10 万 tok/s：实测活跃期窗口速率中位数约 2.6 万、90 分位约 7 万，
+// 峰值偶尔冲到 20 万以上；固定量程避免指针因量程重算而乱跳
+const GAUGE_MAX = 100000;
+
+function initGauge() {
+  const ticks = $("gauge-ticks");
+  if (!ticks || ticks.childElementCount) return;
+  const cx = 100, cy = 104, r1 = 57, r2 = 64;
+  for (let i = 0; i <= 10; i++) {
+    const a = ((-90 + (i / 10) * 180) * Math.PI) / 180;
+    ticks.appendChild(
+      svgEl("line", {
+        class: i >= 7 ? "g-tick hot" : "g-tick",
+        x1: (cx + Math.cos(a) * r1).toFixed(2),
+        y1: (cy + Math.sin(a) * r1).toFixed(2),
+        x2: (cx + Math.cos(a) * r2).toFixed(2),
+        y2: (cy + Math.sin(a) * r2).toFixed(2),
+      })
+    );
+  }
+}
+
+function updateGauge(total, live) {
+  const now = Date.now();
+  if (!live) {
+    // 全部任务完成：速率直接归零，窗口清空，下一次开工重新起算
+    gaugeInited = false;
+    gaugeSamples = [];
+    gaugeRate = 0;
+  } else if (!gaugeInited) {
+    gaugeInited = true;
+    gaugeSamples = [{ t: now, v: total }];
+  } else {
+    const last = gaugeSamples[gaugeSamples.length - 1];
+    // 切会话或数据回退时重置窗口
+    if (total < last.v) {
+      gaugeSamples = [{ t: now, v: total }];
+      gaugeRate = 0;
+    } else gaugeSamples.push({ t: now, v: total });
+    // 只保留窗口内的样本，停涨后指针会随窗口滑动自然回落
+    while (gaugeSamples.length > 2 && now - gaugeSamples[0].t > GAUGE_WINDOW_MS) {
+      gaugeSamples.shift();
+    }
+    const first = gaugeSamples[0];
+    const span = (now - first.t) / 1000;
+    const inst = span >= 3 ? Math.max(0, total - first.v) / span : gaugeRate;
+    // 窗口平均再叠一层指数平滑，抹平单次突发的毛刺
+    gaugeRate += (inst - gaugeRate) * 0.3;
+    if (gaugeRate < 3) gaugeRate = 0;
+  }
+
+  const p = gaugeRate <= 0 ? 0 : Math.min(1, gaugeRate / GAUGE_MAX);
+  const needle = $("gauge-needle");
+  const arc = $("gauge-arc");
+  const val = $("gauge-val");
+  if (needle) needle.style.transform = `rotate(${(-90 + p * 180).toFixed(1)}deg)`;
+  if (arc) {
+    arc.style.strokeDashoffset = (100 - p * 100).toFixed(2);
+    arc.style.stroke = p > 0.72 ? "var(--danger)" : p > 0.42 ? "var(--accent-2)" : "var(--teal)";
+  }
+  if (val) {
+    // 读数取整到千位，避免个位数跳动分散注意
+    val.textContent =
+      gaugeRate >= 10000
+        ? Math.round(gaugeRate / 1000) + "k"
+        : gaugeRate >= 1000
+          ? (gaugeRate / 1000).toFixed(1) + "k"
+          : String(Math.round(gaugeRate));
+  }
+}
+
 function renderTokens(data) {
   const tok = data.tokens || {};
   const total = (tok.input || 0) + (tok.output || 0) + (tok.cache_read || 0) + (tok.cache_creation || 0);
@@ -1570,6 +1693,7 @@ function renderTokens(data) {
     <span class="tc"><b>${fmtTokens(tok.cache_read || 0)}</b>缓存读</span>
     <span class="tc"><b>${fmtTokens(tok.cache_creation || 0)}</b>缓存写</span>
     <span class="tc hit"><b>${hit > 0 ? hit.toFixed(1) + "%" : "—"}</b>命中率</span>`;
+  updateGauge(total, !!data.agent_running);
 }
 
 /* ---------------- 背景命令终端 ---------------- */
@@ -1731,7 +1855,6 @@ async function refresh() {
     showOffline("未指定会话");
     return;
   }
-  if (document.hidden) return;
   try {
     const data = await invoke("observer_snapshot", { dir: target.dir, id: target.id });
     hideOffline();
@@ -1743,9 +1866,18 @@ async function refresh() {
 
 let timer = 0;
 async function tick() {
-  await refresh();
+  try {
+    await refresh();
+  } catch {
+    // 单次刷新失败不能中断轮询
+  }
   timer = setTimeout(tick, 1400);
 }
+
+// 窗口从后台切回时立刻补一次，不等下一个轮询周期
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refresh();
+});
 
 function onResize() {
   layout = computeLayout();
@@ -1756,6 +1888,8 @@ function onResize() {
 window.addEventListener("resize", onResize);
 
 /* ---------------- 启动 ---------------- */
+initSfx();
+initGauge();
 layout = computeLayout();
 renderSkeleton();
 initCore();

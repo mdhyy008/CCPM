@@ -148,6 +148,21 @@
         <div class="tool-counters" id="tool-counters"></div>
       </section>
 
+      <section class="hud hud-gauge" id="hud-gauge">
+        <div class="hud-label"><svg class="oicon"><use href="#o-gauge" /></svg>RATE</div>
+        <svg class="gauge" id="gauge" viewBox="0 0 200 118" aria-hidden="true">
+          <path class="g-track" d="M28 104 A72 72 0 0 1 172 104" />
+          <path class="g-arc" id="gauge-arc" d="M28 104 A72 72 0 0 1 172 104" pathLength="100" />
+          <g id="gauge-ticks"></g>
+          <g class="g-needle" id="gauge-needle">
+            <line x1="100" y1="104" x2="100" y2="46" />
+            <circle cx="100" cy="104" r="3.4" />
+          </g>
+          <text class="g-val" id="gauge-val" x="100" y="90">0</text>
+          <text class="g-unit" x="100" y="102">TOK/S</text>
+        </svg>
+      </section>
+
       <section class="hud hud-tokens" id="hud-tokens">
         <div class="hud-label"><svg class="oicon"><use href="#o-cpu" /></svg>TOKENS</div>
         <div class="token-counters" id="token-counters"></div>

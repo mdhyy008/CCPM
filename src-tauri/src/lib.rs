@@ -69,6 +69,12 @@ fn looks_like_injected(text: &str) -> bool {
         || t.is_empty()
 }
 
+// 队列命令（用户中途插话）只要不是空、注入内容或斜杠命令，就算开启新一轮
+fn queue_starts_turn(op: &str, content: &str) -> bool {
+    let t = content.trim();
+    op == "enqueue" && !t.is_empty() && !t.starts_with('/') && !looks_like_injected(t)
+}
+
 fn user_prompt_text(v: &serde_json::Value) -> Option<String> {
     if v.get("type").and_then(|t| t.as_str()) != Some("user") {
         return None;
@@ -1068,6 +1074,42 @@ fn scan_observer(dir: &str, id: &str) -> Result<ObserverSnapshot, String> {
                     }
                 }
             }
+            // 对话进行中用户中途插话时，新版本 CLI 把它记为队列命令 / 附件，
+            // 而非 type=user 的提问；这里同样算作开启新一轮，避免工具间隙误判成空闲。
+            "queue-operation" => {
+                let op = v.get("operation").and_then(|o| o.as_str()).unwrap_or("");
+                let content = v.get("content").and_then(|c| c.as_str()).unwrap_or("");
+                if queue_starts_turn(op, content) {
+                    turn_open = true;
+                    turn_started_ms = parse_ts_ms(&ts).unwrap_or(0);
+                    turn_tokens = 0;
+                    turn_in = 0;
+                    turn_out = 0;
+                    turn_cache_read = 0;
+                    turn_cache_creation = 0;
+                }
+            }
+            "attachment" => {
+                if let Some(att) = v.get("attachment") {
+                    if att.get("type").and_then(|t| t.as_str()) == Some("queued_command")
+                        && att.get("commandMode").and_then(|m| m.as_str()).unwrap_or("") == "prompt"
+                    {
+                        let prompt = att
+                            .get("prompt")
+                            .and_then(|p| p.as_str())
+                            .unwrap_or("");
+                        if queue_starts_turn("enqueue", prompt) {
+                            turn_open = true;
+                            turn_started_ms = parse_ts_ms(&ts).unwrap_or(0);
+                            turn_tokens = 0;
+                            turn_in = 0;
+                            turn_out = 0;
+                            turn_cache_read = 0;
+                            turn_cache_creation = 0;
+                        }
+                    }
+                }
+            }
             "system" => {
                 let sub = v.get("subtype").and_then(|s| s.as_str()).unwrap_or("");
                 if sub == "turn_duration" {
@@ -1477,7 +1519,8 @@ fn scan_observer(dir: &str, id: &str) -> Result<ObserverSnapshot, String> {
         tool_running,
         tasks,
         subagents,
-        // 整轮对话未结束（turn_open）都算运行中：思考、调用间隙不应显示成空闲绿色
+        // 整轮对话未结束（turn_open）或有工具/子代理在跑才算运行中；
+        // 后台 shell 不参与，避免早已结束的任务把状态永久卡在运行中
         agent_running: turn_open || sub_running || tool_running > 0,
         thinking: false,
         turn_open,
@@ -1492,7 +1535,10 @@ fn scan_observer(dir: &str, id: &str) -> Result<ObserverSnapshot, String> {
     })
 }
 
-static OBSERVER_CACHE: OnceLock<Mutex<Option<(String, ObserverSnapshot)>>> = OnceLock::new();
+// 每个会话单独缓存一份，多开观测窗口时互不挤占、不会反复全量重扫
+static OBSERVER_CACHE: OnceLock<Mutex<HashMap<String, (String, ObserverSnapshot)>>> =
+    OnceLock::new();
+const OBSERVER_CACHE_MAX: usize = 8;
 
 fn observer_cache_key(path: &Path, side: &Path) -> String {
     let (size, mtime) = file_stat(path);
@@ -1525,10 +1571,11 @@ fn observer_cached(dir: &str, id: &str) -> Result<ObserverSnapshot, String> {
     let path = root.join(dir).join(format!("{id}.jsonl"));
     let side = root.join(dir).join(id).join("subagents");
     let key = observer_cache_key(&path, &side);
+    let slot = format!("{dir}/{id}");
 
-    let cache = OBSERVER_CACHE.get_or_init(|| Mutex::new(None));
+    let cache = OBSERVER_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock() {
-        if let Some((cached_key, snapshot)) = guard.as_ref() {
+        if let Some((cached_key, snapshot)) = guard.get(&slot) {
             if cached_key == &key {
                 return Ok(snapshot.clone());
             }
@@ -1537,7 +1584,10 @@ fn observer_cached(dir: &str, id: &str) -> Result<ObserverSnapshot, String> {
 
     let snapshot = scan_observer(dir, id)?;
     if let Ok(mut guard) = cache.lock() {
-        *guard = Some((key, snapshot.clone()));
+        if guard.len() >= OBSERVER_CACHE_MAX && !guard.contains_key(&slot) {
+            guard.clear();
+        }
+        guard.insert(slot, (key, snapshot.clone()));
     }
     Ok(snapshot)
 }
@@ -1688,9 +1738,19 @@ async fn observer_snapshot(dir: String, id: String) -> Result<ObserverSnapshot, 
         .await
         .map_err(|e| e.to_string())??;
     let now = chrono::Utc::now().timestamp_millis();
-    snap.thinking = snap.turn_open && !snap.agent_running && now - snap.last_activity <= 180_000;
+    // 思考：本轮未结束、但没有工具/子代理在执行（模型正在推理），且近期有活动
+    snap.thinking = snap.turn_open
+        && snap.tool_running == 0
+        && !snap.subagents.iter().any(|s| s.status == "running")
+        && now - snap.last_activity <= 180_000;
     Ok(snap)
 }
+
+// 多窗口实时观测：Chromium 默认会在窗口被遮挡/失焦时挂起渲染与定时器，
+// 导致第二个观测窗口画面冻结且不恢复。这里关掉原生遮挡检测与后台节流。
+// 注意：必须与 tauri.conf.json 主窗口的 additionalBrowserArgs 保持一致，
+// WebView2 要求共用同一数据目录的窗口使用相同的浏览器参数。
+const OBSERVER_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --autoplay-policy=no-user-gesture-required";
 
 #[tauri::command]
 async fn open_observer(
@@ -1718,6 +1778,8 @@ async fn open_observer(
     .title(win_title)
     .inner_size(1180.0, 800.0)
     .min_inner_size(900.0, 600.0)
+    .center()
+    .additional_browser_args(OBSERVER_BROWSER_ARGS)
     .initialization_script(script)
     .build()
     .map_err(|e| e.to_string())?;

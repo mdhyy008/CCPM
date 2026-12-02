@@ -10,6 +10,8 @@
 
 ![Agent 观测](screenshots/observer.jpg)
 
+![Agent 观测运行中](screenshots/observer-running.jpg)
+
 ## 功能
 
 - 首页按项目分组列出全部 Claude Code 会话，显示项目最初会话日期与最近活动时间

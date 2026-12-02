@@ -2,6 +2,14 @@
 
 浏览与管理本机 Claude Code 会话的 Windows 桌面工具（Tauri 2 + Rust + 原生 HTML/JS）。
 
+## 界面预览
+
+![项目管理器](screenshots/main-window.jpg)
+
+![会话详情](screenshots/session-detail.jpg)
+
+![Agent 观测](screenshots/observer.jpg)
+
 ## 功能
 
 - 首页按项目分组列出全部 Claude Code 会话，显示项目最初会话日期与最近活动时间

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Claude Code 管理器</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-search" viewBox="0 0 24 24">
+          <circle cx="11" cy="11" r="7" />
+          <path d="m21 21-4.3-4.3" />
+        </symbol>
+        <symbol id="i-refresh" viewBox="0 0 24 24">
+          <path d="M3 12a9 9 0 0 1 15.5-6.3L21 8" />
+          <path d="M21 3v5h-5" />
+          <path d="M21 12a9 9 0 0 1-15.5 6.3L3 16" />
+          <path d="M3 21v-5h5" />
+        </symbol>
+        <symbol id="i-info" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v5" />
+          <path d="M12 8h.01" />
+        </symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24">
+          <path d="m9 18 6-6-6-6" />
+        </symbol>
+        <symbol id="i-back" viewBox="0 0 24 24">
+          <path d="M19 12H5" />
+          <path d="m12 19-7-7 7-7" />
+        </symbol>
+        <symbol id="i-terminal" viewBox="0 0 24 24">
+          <path d="m4 17 6-6-6-6" />
+          <path d="M12 19h8" />
+        </symbol>
+        <symbol id="i-message" viewBox="0 0 24 24">
+          <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </symbol>
+        <symbol id="i-close" viewBox="0 0 24 24">
+          <path d="M18 6 6 18" />
+          <path d="m6 6 12 12" />
+        </symbol>
+        <symbol id="i-chevron-down" viewBox="0 0 24 24">
+          <path d="m6 9 6 6 6-6" />
+        </symbol>
+        <symbol id="i-folder" viewBox="0 0 24 24">
+          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24">
+          <rect x="9" y="9" width="11" height="11" rx="2" />
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
+            <rect width="40" height="40" rx="10" fill="#D97757" />
+            <path d="M13 13.5 21 20l-8 6.5" fill="none" stroke="#F0EEE6" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M23 27h5" stroke="#F0EEE6" stroke-width="2.6" stroke-linecap="round" />
+          </svg>
+          <h1 class="brand-name serif">Claude Code 项目管理器</h1>
+        </div>
+        <div class="topbar-actions">
+          <div class="search-wrap">
+            <svg class="icon search-icon"><use href="#i-search" /></svg>
+            <input
+              id="search"
+              type="text"
+              placeholder="搜索会话"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="search-clear" class="icon-btn ghost small hidden" title="清空">
+              <svg class="icon"><use href="#i-close" /></svg>
+            </button>
+          </div>
+          <div id="topbar-resume" class="topbar-resume hidden">
+            <button class="detail-resume" id="detail-resume">
+              <svg class="icon"><use href="#i-terminal" /></svg>恢复会话
+            </button>
+            <button class="resume-caret" id="resume-menu-btn" title="恢复模式">
+              <svg class="icon"><use href="#i-chevron-down" /></svg>
+            </button>
+            <div class="resume-menu hidden" id="resume-menu">
+              <button data-mode="bypass" class="active">bypass<span class="mode-hint">默认</span></button>
+              <button data-mode="default">default</button>
+              <button data-mode="acceptEdits">acceptEdits</button>
+              <button data-mode="plan">plan</button>
+              <button data-mode="auto">auto</button>
+              <button data-mode="dontAsk">dontAsk</button>
+            </div>
+          </div>
+          <button id="refresh" class="icon-btn" title="刷新">
+            <svg class="icon"><use href="#i-refresh" /></svg>
+          </button>
+          <button id="about-btn" class="icon-btn" title="关于">
+            <svg class="icon"><use href="#i-info" /></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="app-body">
+        <aside id="stats" class="stats"></aside>
+        <main id="main" class="content" aria-live="polite"></main>
+      </div>
+    </div>
+
+    <div id="about-overlay" class="overlay hidden">
+      <div class="about-dialog" role="dialog" aria-modal="true" aria-label="关于">
+        <div class="about-head">
+          <svg class="about-logo" viewBox="0 0 40 40" aria-hidden="true">
+            <rect width="40" height="40" rx="10" fill="#D97757" />
+            <path d="M13 13.5 21 20l-8 6.5" fill="none" stroke="#F0EEE6" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M23 27h5" stroke="#F0EEE6" stroke-width="2.6" stroke-linecap="round" />
+          </svg>
+          <h2 class="serif">Claude Code 项目管理器</h2>
+        </div>
+        <div class="about-rows">
+          <div class="about-row"><span>缩写</span><span>CCPM</span></div>
+          <div class="about-row"><span>版本</span><span>1.0.22</span></div>
+          <div class="about-row"><span>开发者</span><span>明灯花月夜</span></div>
+          <div class="about-row"><span>网址</span><a href="https://mdhyy.cn" target="_blank" rel="noreferrer">mdhyy.cn</a></div>
+        </div>
+        <button id="about-close" class="btn-primary">关闭</button>
+      </div>
+    </div>
+
+    <div id="info-overlay" class="overlay hidden">
+      <div class="about-dialog dialog-wide" role="dialog" aria-modal="true" aria-label="详情">
+        <div class="about-head">
+          <h2 class="serif" id="info-title">详情</h2>
+        </div>
+        <div class="about-rows" id="info-rows"></div>
+        <button id="info-close" class="btn-primary">关闭</button>
+      </div>
+    </div>
+
+    <div id="confirm-overlay" class="overlay hidden">
+      <div class="about-dialog" role="dialog" aria-modal="true" aria-label="确认">
+        <div class="about-head">
+          <h2 class="serif" id="confirm-title">确认</h2>
+        </div>
+        <p class="confirm-text" id="confirm-text"></p>
+        <div class="confirm-actions">
+          <button id="confirm-cancel" class="btn-ghost">取消</button>
+          <button id="confirm-ok" class="btn-danger">删除</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="ctx-menu" class="ctx-menu hidden" role="menu"></div>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <script type="module" src="/src/app.js"></script>
+  </body>
+</html>

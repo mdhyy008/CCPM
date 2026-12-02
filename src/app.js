@@ -437,7 +437,8 @@ function renderList() {
     (g) => now - g.last_activity > IDLE_THRESHOLD_MS
   );
 
-  let html = activeGroups.map(groupBlock).join("");
+  let html = `<div class="list-head"><span></span><span class="lh-name">项目</span><span class="lh-count">会话数</span><span class="lh-start">开始日期</span><span class="lh-time">最近活动</span></div>`;
+  html += activeGroups.map(groupBlock).join("");
   if (idleGroups.length) {
     html += `<div class="section-label section-divider">不活跃<span class="count">${idleGroups.length}</span></div>`;
     html += idleGroups.map(groupBlock).join("");

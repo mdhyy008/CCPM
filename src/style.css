@@ -482,6 +482,31 @@ body {
 
 /* ---------- 项目分组 ---------- */
 
+.list-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 40px 72px 72px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  margin: -8px 0 2px;
+  background: var(--bg);
+  font-size: 12px;
+  color: var(--ink-3);
+  letter-spacing: 0.4px;
+}
+
+.list-head span {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.list-head .lh-name {
+  text-align: left;
+}
+
 .group {
   border-bottom: 1px solid var(--line-soft);
 }
@@ -493,7 +518,8 @@ body {
 .group-head {
   position: relative;
   width: 100%;
-  display: flex;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 40px 72px 72px;
   align-items: center;
   gap: 10px;
   padding: 13px 12px;
@@ -536,6 +562,7 @@ body {
   font-size: 12px;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .group-start {
@@ -543,6 +570,7 @@ body {
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
   flex: none;
+  text-align: right;
 }
 
 .group-time {

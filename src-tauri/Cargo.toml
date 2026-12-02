@@ -1,6 +1,6 @@
 [package]
 name = "ccm"
-version = "1.0.22"
+version = "1.0.23"
 description = "Claude Code 项目管理器"
 edition = "2021"
 

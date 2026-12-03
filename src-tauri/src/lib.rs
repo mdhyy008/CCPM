@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -11,6 +11,8 @@ use std::time::{Duration, SystemTime};
 use std::os::windows::process::CommandExt;
 
 use tauri::{Emitter, Manager};
+
+mod manager;
 
 fn projects_root() -> Option<PathBuf> {
     let home = std::env::var("USERPROFILE")
@@ -137,6 +139,14 @@ struct TokenStats {
     cache_creation: u64,
 }
 
+// 时间戳按中国时间（UTC+8）归入日期
+fn day_key_cn(ms: i64) -> Option<String> {
+    use chrono::{FixedOffset, TimeZone};
+    let offset = FixedOffset::east_opt(8 * 3600)?;
+    let dt = offset.timestamp_millis_opt(ms).single()?;
+    Some(dt.format("%Y-%m-%d").to_string())
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 struct SessionMeta {
     id: String,
@@ -146,9 +156,12 @@ struct SessionMeta {
     message_count: u64,
     branch: String,
     tokens: TokenStats,
+    // 按天（中国时区）统计的 token 消耗，用于近 14 天柱状图
+    #[serde(default)]
+    token_days: BTreeMap<String, u64>,
 }
 
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize, Default)]
 struct SessionCache {
@@ -223,6 +236,8 @@ struct ProjectGroup {
 struct ProjectList {
     root_missing: bool,
     groups: Vec<ProjectGroup>,
+    // 全部项目按天汇总的 token 消耗（日期 -> token 数）
+    token_days: BTreeMap<String, u64>,
 }
 
 fn scan_session_file(path: &Path, stem: &str) -> Option<SessionMeta> {
@@ -233,6 +248,7 @@ fn scan_session_file(path: &Path, stem: &str) -> Option<SessionMeta> {
     let mut message_count: u64 = 0;
     let mut branch = String::new();
     let mut tokens = TokenStats::default();
+    let mut token_days: BTreeMap<String, u64> = BTreeMap::new();
 
     for line in data.lines() {
         let line = line.trim();
@@ -253,6 +269,20 @@ fn scan_session_file(path: &Path, stem: &str) -> Option<SessionMeta> {
                 tokens.output += num("output_tokens");
                 tokens.cache_read += num("cache_read_input_tokens");
                 tokens.cache_creation += num("cache_creation_input_tokens");
+                let used = num("input_tokens")
+                    + num("output_tokens")
+                    + num("cache_read_input_tokens")
+                    + num("cache_creation_input_tokens");
+                if used > 0 {
+                    if let Some(key) = v
+                        .get("timestamp")
+                        .and_then(|t| t.as_str())
+                        .and_then(parse_ts_ms)
+                        .and_then(day_key_cn)
+                    {
+                        *token_days.entry(key).or_insert(0) += used;
+                    }
+                }
             }
         }
         if let Some(ts) = v.get("timestamp").and_then(|t| t.as_str()) {
@@ -289,6 +319,7 @@ fn scan_session_file(path: &Path, stem: &str) -> Option<SessionMeta> {
         message_count,
         branch,
         tokens,
+        token_days,
     })
 }
 
@@ -297,12 +328,14 @@ fn scan_projects() -> ProjectList {
         return ProjectList {
             root_missing: true,
             groups: Vec::new(),
+            token_days: BTreeMap::new(),
         };
     };
     let Ok(entries) = fs::read_dir(&root) else {
         return ProjectList {
             root_missing: true,
             groups: Vec::new(),
+            token_days: BTreeMap::new(),
         };
     };
 
@@ -405,11 +438,21 @@ fn scan_projects() -> ProjectList {
 
     groups.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
 
+    let mut token_days: BTreeMap<String, u64> = BTreeMap::new();
+    for g in &groups {
+        for s in &g.sessions {
+            for (day, used) in &s.token_days {
+                *token_days.entry(day.clone()).or_insert(0) += used;
+            }
+        }
+    }
+
     save_cache(&new_cache);
 
     ProjectList {
         root_missing: false,
         groups,
+        token_days,
     }
 }
 
@@ -1750,7 +1793,7 @@ async fn observer_snapshot(dir: String, id: String) -> Result<ObserverSnapshot, 
 // 导致第二个观测窗口画面冻结且不恢复。这里关掉原生遮挡检测与后台节流。
 // 注意：必须与 tauri.conf.json 主窗口的 additionalBrowserArgs 保持一致，
 // WebView2 要求共用同一数据目录的窗口使用相同的浏览器参数。
-const OBSERVER_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --autoplay-policy=no-user-gesture-required";
+pub(crate) const OBSERVER_BROWSER_ARGS: &str ="--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --autoplay-policy=no-user-gesture-required";
 
 #[tauri::command]
 async fn open_observer(
@@ -1897,7 +1940,27 @@ pub fn run() {
             start_session,
             delete_session,
             open_folder,
-            open_url
+            open_url,
+            manager::resources_summary,
+            manager::resources_detail,
+            manager::resource_toggle,
+            manager::resource_edit,
+            manager::model_state,
+            manager::model_save_profile,
+            manager::model_delete_profile,
+            manager::model_apply_profile,
+            manager::model_fetch_models,
+            manager::open_model_manager,
+            manager::claude_local_info,
+            manager::claude_remote_versions,
+            manager::claude_remote_history,
+            manager::claude_check_versions,
+            manager::claude_install_version,
+            manager::claude_choose_dir,
+            manager::claude_open_dir,
+            manager::claude_switch_version,
+            manager::claude_remove_version,
+            manager::open_version_manager
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

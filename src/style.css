@@ -52,6 +52,17 @@ body {
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  -webkit-user-select: none;
+}
+
+button,
+.btn,
+.icon-btn,
+.toggle,
+.badge,
+.resume-caret {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .serif {
@@ -362,6 +373,157 @@ body {
   }
 }
 
+.res-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.res-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 10px 10px 9px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  font-family: var(--sans);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.res-card:hover {
+  border-color: var(--accent);
+  background: var(--white);
+}
+
+.res-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--accent-strong);
+}
+
+.res-count {
+  font-family: var(--serif);
+  font-size: 19px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.res-label {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.resource-list {
+  border-top: 1px solid var(--line-soft);
+}
+
+.resource-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.resource-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.resource-name {
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.resource-detail {
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.resource-scope {
+  flex: none;
+  max-width: 220px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.resource-row.disabled .resource-main {
+  opacity: 0.5;
+}
+
+.resource-row.editable {
+  cursor: pointer;
+}
+
+.resource-row.editable:hover {
+  background: var(--surface);
+}
+
+.resource-row.editable:active {
+  background: var(--hover);
+}
+
+.resource-row.tap {
+  animation: row-tap 0.32s ease;
+}
+
+@keyframes row-tap {
+  from {
+    background: var(--accent-soft);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+.toggle {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 21px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: #d8d4c7;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+
+.toggle span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(20, 20, 19, 0.22);
+  transition: transform 0.18s ease;
+}
+
+.toggle.on {
+  background: var(--accent);
+}
+
+.toggle.on span {
+  transform: translateX(15px);
+}
+
 .chart-card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -377,10 +539,23 @@ body {
 }
 
 .chart-col {
+  position: relative;
   flex: 1;
   height: 100%;
   display: flex;
   align-items: flex-end;
+}
+
+.chart-peak {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  line-height: 1;
+  color: var(--ink-2);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .chart-bar {

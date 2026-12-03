@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Claude Code 项目管理器",
-  "version": "1.0.59",
+  "productName": "Claude Code 管理器",
+  "version": "1.0.73",
   "identifier": "com.mdhyy.ccm",
   "build": {
     "devUrl": "http://localhost:15321",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Claude Code 项目管理器",
+        "title": "Claude Code 管理器",
         "width": 1100,
         "height": 760,
         "minWidth": 780,

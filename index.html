@@ -55,6 +55,45 @@
         <symbol id="i-activity" viewBox="0 0 24 24">
           <path d="M3 12h4l2.5-6 5 12 2.5-6H21" />
         </symbol>
+        <symbol id="i-plug" viewBox="0 0 24 24">
+          <path d="M9 7V3" />
+          <path d="M15 7V3" />
+          <path d="M6 7h12v4a6 6 0 0 1-12 0z" />
+          <path d="M12 17v4" />
+        </symbol>
+        <symbol id="i-sparkle" viewBox="0 0 24 24">
+          <path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z" />
+        </symbol>
+        <symbol id="i-book" viewBox="0 0 24 24">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+        </symbol>
+        <symbol id="i-sliders" viewBox="0 0 24 24">
+          <path d="M4 6h8" />
+          <path d="M16 6h4" />
+          <circle cx="14" cy="6" r="2" />
+          <path d="M4 12h3" />
+          <path d="M11 12h9" />
+          <circle cx="9" cy="12" r="2" />
+          <path d="M4 18h10" />
+          <path d="M18 18h2" />
+          <circle cx="16" cy="18" r="2" />
+        </symbol>
+        <symbol id="i-package" viewBox="0 0 24 24">
+          <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z" />
+          <path d="m4 7.5 8 4.5 8-4.5" />
+          <path d="M12 12v9" />
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24">
+          <path d="M12 3v12" />
+          <path d="m7 10 5 5 5-5" />
+          <path d="M5 21h14" />
+        </symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24">
+          <path d="M3 6h18" />
+          <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+          <path d="M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14" />
+        </symbol>
       </defs>
     </svg>
 
@@ -66,7 +105,7 @@
             <path d="M13 13.5 21 20l-8 6.5" fill="none" stroke="#F0EEE6" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
             <path d="M23 27h5" stroke="#F0EEE6" stroke-width="2.6" stroke-linecap="round" />
           </svg>
-          <h1 class="brand-name serif">Claude Code 项目管理器</h1>
+          <h1 class="brand-name serif">Claude Code 管理器</h1>
         </div>
         <div class="topbar-actions">
           <div class="search-wrap">
@@ -98,6 +137,12 @@
               <button data-mode="dontAsk">dontAsk</button>
             </div>
           </div>
+          <button id="model-btn" class="icon-btn" title="模型管理">
+            <svg class="icon"><use href="#i-sliders" /></svg>
+          </button>
+          <button id="version-btn" class="icon-btn" title="版本管理">
+            <svg class="icon"><use href="#i-package" /></svg>
+          </button>
           <button id="refresh" class="icon-btn" title="刷新">
             <svg class="icon"><use href="#i-refresh" /></svg>
           </button>
@@ -121,13 +166,14 @@
             <path d="M13 13.5 21 20l-8 6.5" fill="none" stroke="#F0EEE6" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
             <path d="M23 27h5" stroke="#F0EEE6" stroke-width="2.6" stroke-linecap="round" />
           </svg>
-          <h2 class="serif">Claude Code 项目管理器</h2>
+          <h2 class="serif">Claude Code 管理器</h2>
         </div>
         <div class="about-rows">
           <div class="about-row"><span>缩写</span><span>CCPM</span></div>
-          <div class="about-row"><span>版本</span><span>1.0.24</span></div>
+          <div class="about-row"><span>版本</span><span>1.0.73</span></div>
+          <div class="about-row"><span>Claude Code</span><span id="about-claude-version">—</span></div>
           <div class="about-row"><span>开发者</span><span>明灯花月夜</span></div>
-          <div class="about-row"><span>网址</span><a href="https://mdhyy.cn" target="_blank" rel="noreferrer">mdhyy.cn</a></div>
+          <div class="about-row"><span>开源地址</span><a href="https://github.com/mdhyy008/CCPM" target="_blank" rel="noreferrer">github.com/mdhyy008/CCPM</a></div>
         </div>
         <button id="about-close" class="btn-primary">关闭</button>
       </div>

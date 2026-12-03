@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import "./contextmenu.js";
 
 const target = window.__CCPM_OBSERVER__ || null;
 const SVGNS = "http://www.w3.org/2000/svg";

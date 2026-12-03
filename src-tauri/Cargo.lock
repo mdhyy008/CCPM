@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "ccm"
-version = "1.0.59"
+version = "1.0.73"
 dependencies = [
  "chrono",
  "notify",

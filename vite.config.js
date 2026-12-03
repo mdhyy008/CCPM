@@ -16,7 +16,9 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(process.cwd(), "index.html"),
-        observer: resolve(process.cwd(), "observer.html")
+        observer: resolve(process.cwd(), "observer.html"),
+        version: resolve(process.cwd(), "version.html"),
+        model: resolve(process.cwd(), "model.html")
       }
     }
   }

@@ -44,6 +44,15 @@ body {
   font-family: var(--sans);
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  -webkit-user-select: none;
+}
+
+button,
+.btn,
+.icon-btn,
+.badge {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 #obs {

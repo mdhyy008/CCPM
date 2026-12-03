@@ -1,10 +1,10 @@
-# CCPM —— Claude Code 项目管理器
+# CCPM —— Claude Code 管理器
 
 浏览与管理本机 Claude Code 会话的 Windows 桌面工具（Tauri 2 + Rust + 原生 HTML/JS）。
 
 ## 界面预览
 
-![项目管理器](screenshots/main-window.jpg)
+![管理器](screenshots/main-window.jpg)
 
 ![会话详情](screenshots/session-detail.jpg)
 
@@ -60,6 +60,6 @@ tauri build --no-bundle
 ## 关于
 
 - 缩写：CCPM
-- 版本：1.0.59
+- 版本：1.0.73
 - 开发者：明灯花月夜
-- 网址：https://mdhyy.cn
+- 开源地址：https://github.com/mdhyy008/CCPM

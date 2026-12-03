@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { marked } from "marked";
+import { isEditable } from "./contextmenu.js";
 
 const esc = (s) =>
   String(s ?? "")
@@ -27,6 +28,7 @@ marked.use({ breaks: true, gfm: true, renderer });
 const state = {
   groups: [],
   rootMissing: false,
+  tokenDays: {},
   loading: true,
   error: "",
   query: "",
@@ -34,9 +36,16 @@ const state = {
   view: "list",
   detail: null,
   listScroll: 0,
+  resCounts: null,
+  resKind: "",
+  resItems: [],
+  resLoading: false,
+  resError: "",
+  claude: null,
 };
 
 const main = document.getElementById("main");
+const statsPanel = document.getElementById("stats");
 const searchInput = document.getElementById("search");
 const searchClear = document.getElementById("search-clear");
 const refreshBtn = document.getElementById("refresh");
@@ -136,6 +145,16 @@ function renderStats() {
   statsEl.innerHTML = globalStatsHtml();
 }
 
+function resCardHtml(kind, label, iconName) {
+  const count = state.resCounts ? state.resCounts[kind] : null;
+  return `
+    <button class="res-card" data-resource="${kind}">
+      ${icon(iconName, "res-icon")}
+      <span class="res-count">${count == null ? "—" : count}</span>
+      <span class="res-label">${label}</span>
+    </button>`;
+}
+
 function globalStatsHtml() {
   const groups = state.groups;
   const sessions = groups.flatMap((g) => g.sessions);
@@ -145,42 +164,45 @@ function globalStatsHtml() {
   const totalMessages = sessions.reduce((sum, s) => sum + (s.message_count || 0), 0);
 
   const start = todayStartMs();
-  const todayCount = sessions.filter((s) => s.last_activity >= start).length;
-  const last7 = sessions.filter((s) => s.last_activity >= start - 6 * DAY_MS).length;
-  const last30 = sessions.filter((s) => s.last_activity >= start - 29 * DAY_MS).length;
 
-  const byDay = new Map();
-  for (const s of sessions) {
-    const key = dayKey(s.last_activity);
-    byDay.set(key, (byDay.get(key) || 0) + 1);
-  }
+  const tokenDays = state.tokenDays || {};
   const days = [];
   for (let i = 13; i >= 0; i--) {
     const ms = start - i * DAY_MS;
-    days.push({ ms, count: byDay.get(dayKey(ms)) || 0 });
+    days.push({ ms, tokens: tokenDays[dayKey(ms)] || 0 });
   }
-  const maxCount = Math.max(1, ...days.map((d) => d.count));
-
-  const rankMap = new Map();
-  for (const g of groups) {
-    let n = 0;
-    for (const s of g.sessions) {
-      if (s.last_activity >= start - 29 * DAY_MS) n++;
-    }
-    if (n > 0) rankMap.set(g.name, (rankMap.get(g.name) || 0) + n);
-  }
-  const rank = [...rankMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const maxTokens = Math.max(1, ...days.map((d) => d.tokens));
+  const peakIdx = days.findIndex((d) => d.tokens > 0 && d.tokens === maxTokens);
 
   const bars = days
     .map((d, i) => {
-      const height = d.count === 0 ? 2 : Math.max(6, Math.round((d.count / maxCount) * 100));
+      const height =
+        d.tokens === 0 ? 2 : Math.max(6, Math.round((d.tokens / maxTokens) * 84));
       const today = i === days.length - 1;
-      const cls = d.count === 0 ? "chart-bar zero" : today ? "chart-bar today" : "chart-bar has-value";
-      return `<div class="chart-col" title="${esc(mdFmt.format(new Date(d.ms)))} · ${d.count} 个会话">
-        <div class="${cls}" style="height:${height}%"></div>
+      const cls =
+        d.tokens === 0 ? "chart-bar zero" : today ? "chart-bar today" : "chart-bar has-value";
+      const peak =
+        i === peakIdx ? `<span class="chart-peak">${esc(fmtTokens(d.tokens))}</span>` : "";
+      return `<div class="chart-col" title="${esc(mdFmt.format(new Date(d.ms)))} · ${esc(fmtTokens(d.tokens))} Token">
+        ${peak}<div class="${cls}" style="height:${height}%"></div>
       </div>`;
     })
     .join("");
+
+  const cutoffKey = dayKey(start - 29 * DAY_MS);
+  const rank = [];
+  for (const g of groups) {
+    let sum = 0;
+    for (const s of g.sessions) {
+      const td = s.token_days || {};
+      for (const [k, v] of Object.entries(td)) {
+        if (k >= cutoffKey) sum += v || 0;
+      }
+    }
+    if (sum > 0) rank.push({ name: g.name, tokens: sum });
+  }
+  rank.sort((a, b) => b.tokens - a.tokens);
+  const top = rank.slice(0, 5);
 
   let html = `
     <div class="stats-title serif">汇总</div>
@@ -189,13 +211,13 @@ function globalStatsHtml() {
       <div class="stat-row"><span>会话</span><b>${totalSessions}</b></div>
       <div class="stat-row"><span>消息</span><b>${totalMessages}</b></div>
     </div>
-    <div class="stats-title serif">近期会话</div>
-    <div class="stat-card">
-      <div class="stat-row"><span>今日</span><b>${todayCount}</b></div>
-      <div class="stat-row"><span>近 7 天</span><b>${last7}</b></div>
-      <div class="stat-row"><span>近 30 天</span><b>${last30}</b></div>
+    <div class="stats-title serif">MCP · Skill · 记忆</div>
+    <div class="res-cards">
+      ${resCardHtml("mcp", "MCP", "plug")}
+      ${resCardHtml("skill", "Skill", "sparkle")}
+      ${resCardHtml("memory", "记忆", "book")}
     </div>
-    <div class="stats-title serif">近 14 天</div>
+    <div class="stats-title serif">近 14 天 Token</div>
     <div class="chart-card">
       <div class="chart">${bars}</div>
       <div class="chart-axis">
@@ -203,21 +225,21 @@ function globalStatsHtml() {
         <span>今天</span>
       </div>
     </div>
-    <div class="stats-title serif">近 30 天对话排行</div>`;
+    <div class="stats-title serif">近 30 天 Token 排行</div>`;
 
-  if (rank.length) {
-    html += `<div class="rank-card">${rank
+  if (top.length) {
+    html += `<div class="rank-card">${top
       .map(
-        ([name, n], i) => `
-        <div class="rank-row">
+        (r, i) => `
+        <div class="rank-row" title="${esc(r.name)}">
           <span class="rank-idx">${i + 1}</span>
-          <span class="rank-name" title="${esc(name)}">${esc(name)}</span>
-          <span class="rank-count">${n}</span>
+          <span class="rank-name">${esc(r.name)}</span>
+          <span class="rank-count">${esc(fmtTokens(r.tokens))}</span>
         </div>`
       )
       .join("")}</div>`;
   } else {
-    html += `<div class="stats-empty">近 30 天没有对话</div>`;
+    html += `<div class="stats-empty">近 30 天没有 Token 消耗</div>`;
   }
 
   return html;
@@ -320,6 +342,7 @@ async function loadProjects(silent = false) {
   try {
     const res = await invoke("list_projects");
     state.groups = res.groups || [];
+    state.tokenDays = res.token_days || {};
     state.rootMissing = !!res.root_missing;
     state.error = "";
   } catch (err) {
@@ -582,6 +605,128 @@ function renderDetail() {
   main.replaceChildren(wrap);
 }
 
+/* ---------------- 渲染：资源明细 ---------------- */
+
+const RES_KINDS = {
+  mcp: { label: "MCP" },
+  skill: { label: "Skill" },
+  memory: { label: "记忆" },
+};
+
+function renderResources() {
+  const meta = RES_KINDS[state.resKind] || { label: "" };
+  const wrap = el("div", "content-inner");
+
+  const head = el("div", "detail-head");
+  head.innerHTML = `
+    <button class="back-btn" id="back-btn">${icon("back")}返回</button>
+    <div class="detail-titles">
+      <h1 class="detail-title serif">${meta.label}</h1>
+      <div class="detail-meta"><span class="detail-meta-text">${
+        state.resLoading ? "加载中" : `共 ${state.resItems.length} 项`
+      }</span></div>
+    </div>`;
+  wrap.appendChild(head);
+
+  if (state.resLoading) {
+    wrap.appendChild(el("div", "loading", `<span class="loader"></span>加载中`));
+  } else if (state.resError) {
+    wrap.appendChild(el("div", "empty", "读取失败"));
+  } else if (state.resItems.length === 0) {
+    wrap.appendChild(el("div", "empty", `暂无 ${meta.label}`));
+  } else {
+    const list = el("div", "resource-list");
+    const editable = state.resKind !== "mcp";
+    for (const it of state.resItems) {
+      const row = el(
+        "div",
+        `resource-row${it.enabled ? "" : " disabled"}${editable ? " editable" : ""}`
+      );
+      if (editable) {
+        row.dataset.resEdit = it.id;
+        row.title = "双击编辑";
+      }
+      row.dataset.id = it.id;
+      row.innerHTML = `
+        <div class="resource-main">
+          <div class="resource-name">${esc(it.name)}</div>
+          ${it.detail ? `<div class="resource-detail" title="${esc(it.detail)}">${esc(it.detail)}</div>` : ""}
+        </div>
+        <div class="resource-scope" title="${esc(it.scope)}">${esc(it.scope)}</div>
+        <button class="toggle ${it.enabled ? "on" : "off"}" data-res-toggle="${esc(it.id)}" data-enabled="${it.enabled}" title="${it.enabled ? "停用" : "启用"}"><span></span></button>`;
+      list.appendChild(row);
+    }
+    wrap.appendChild(list);
+  }
+
+  main.replaceChildren(wrap);
+}
+
+async function openResource(kind) {
+  if (!RES_KINDS[kind]) return;
+  state.view = "resources";
+  state.resKind = kind;
+  state.resItems = [];
+  state.resError = "";
+  state.resLoading = true;
+  main.scrollTop = 0;
+  render();
+
+  try {
+    const items = await invoke("resources_detail", { kind });
+    if (state.view === "resources" && state.resKind === kind) {
+      state.resItems = items || [];
+      state.resLoading = false;
+      render();
+    }
+  } catch (err) {
+    if (state.view === "resources" && state.resKind === kind) {
+      state.resLoading = false;
+      state.resError = String(err ?? err);
+      render();
+    }
+  }
+}
+
+async function reloadResource() {
+  const kind = state.resKind;
+  if (!kind) return;
+  try {
+    const items = await invoke("resources_detail", { kind });
+    if (state.view !== "resources" || state.resKind !== kind) return;
+    state.resItems = items || [];
+    state.resError = "";
+    render();
+  } catch (err) {
+    showToast(String(err ?? err));
+  }
+}
+
+async function toggleResource(id, enabled) {
+  try {
+    await invoke("resource_toggle", { kind: state.resKind, id, enabled });
+    await reloadResource();
+    loadResources();
+  } catch (err) {
+    showToast(String(err ?? err));
+  }
+}
+
+async function editResource(id) {
+  try {
+    await invoke("resource_edit", { kind: state.resKind, id });
+  } catch (err) {
+    showToast(String(err ?? err));
+  }
+}
+
+async function loadResources() {
+  try {
+    state.resCounts = await invoke("resources_summary");
+    if (state.view !== "detail") renderStats();
+  } catch {}
+}
+
 /* ---------------- 渲染入口 ---------------- */
 
 function render() {
@@ -595,6 +740,8 @@ function render() {
   }
   if (inDetail) {
     renderDetail();
+  } else if (state.view === "resources") {
+    renderResources();
   } else {
     renderList();
   }
@@ -1004,8 +1151,9 @@ confirmOverlay.addEventListener("click", (e) => {
 });
 
 document.addEventListener("contextmenu", (e) => {
-  e.preventDefault();
   if (!e.target.closest("#main")) hideContextMenu();
+  if (isEditable(e.target)) return;
+  e.preventDefault();
 });
 
 document.addEventListener("click", (e) => {
@@ -1036,6 +1184,24 @@ main.addEventListener("click", (e) => {
     if (/^https?:\/\//i.test(href)) {
       invoke("open_url", { url: href }).catch(() => showToast("打开链接失败"));
     }
+    return;
+  }
+
+  const resToggle = e.target.closest("[data-res-toggle]");
+  if (resToggle) {
+    e.stopPropagation();
+    toggleResource(
+      resToggle.dataset.resToggle,
+      resToggle.dataset.enabled !== "true"
+    );
+    return;
+  }
+
+  const resRow = e.target.closest("[data-res-edit]");
+  if (resRow) {
+    resRow.classList.remove("tap");
+    void resRow.offsetWidth;
+    resRow.classList.add("tap");
     return;
   }
 
@@ -1085,6 +1251,12 @@ main.addEventListener("click", (e) => {
   }
 });
 
+main.addEventListener("dblclick", (e) => {
+  if (e.target.closest("[data-res-toggle]")) return;
+  const row = e.target.closest("[data-res-edit]");
+  if (row) editResource(row.dataset.resEdit);
+});
+
 main.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" && e.key !== " ") return;
   const sessionEl = e.target.closest(".session");
@@ -1092,6 +1264,11 @@ main.addEventListener("keydown", (e) => {
     e.preventDefault();
     openDetail(sessionEl.dataset.dir, sessionEl.dataset.id);
   }
+});
+
+statsPanel.addEventListener("click", (e) => {
+  const card = e.target.closest("[data-resource]");
+  if (card) openResource(card.dataset.resource);
 });
 
 function updateSearchUi() {
@@ -1115,8 +1292,16 @@ searchClear.addEventListener("click", () => {
 
 refreshBtn.addEventListener("click", async () => {
   refreshBtn.classList.add("spinning");
-  await loadProjects(true);
+  await Promise.all([loadProjects(true), loadResources()]);
   setTimeout(() => refreshBtn.classList.remove("spinning"), 350);
+});
+
+document.getElementById("model-btn").addEventListener("click", () => {
+  invoke("open_model_manager").catch(() => showToast("打开模型管理失败"));
+});
+
+document.getElementById("version-btn").addEventListener("click", () => {
+  invoke("open_version_manager").catch(() => showToast("打开版本管理失败"));
 });
 
 /* ---------------- 关于 ---------------- */
@@ -1188,7 +1373,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (!aboutOverlay.classList.contains("hidden")) {
     closeAbout();
-  } else if (state.view === "detail") {
+  } else if (state.view === "detail" || state.view === "resources") {
     backToList();
   }
 });
@@ -1230,5 +1415,17 @@ async function setupAutoRefresh() {
 
 /* ---------------- 启动 ---------------- */
 
+async function checkClaude() {
+  try {
+    const info = await invoke("claude_local_info");
+    state.claude = info;
+    const verEl = document.getElementById("about-claude-version");
+    if (verEl) verEl.textContent = info.installed ? info.current || "已安装" : "未安装";
+    if (!info.installed) await invoke("open_version_manager");
+  } catch {}
+}
+
 loadProjects();
+loadResources();
+checkClaude();
 setupAutoRefresh();
